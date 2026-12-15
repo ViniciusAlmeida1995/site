@@ -11,7 +11,7 @@ import {
 const app = document.getElementById("app");
 const toastEl = document.getElementById("toast");
 const state = {
-  route: location.pathname.startsWith("/admin") ? "admin" : "publico",
+  route: location.pathname.includes("/admin") ? "admin" : "publico",
   data: null, session: null, adminOk: false, tab: "painel",
   selGame: null, selMensal: null, edit: {}, filters: {}, search: "",
   detailPlayer: null, signature: "",
@@ -179,7 +179,7 @@ function publicHtml() {
     <div><h1>${esc(c.nome_grupo || "FUT ARENA CORINTHINHA - 21h")}</h1>
     <p>${j ? `Próximo jogo: ${fmtDate(j.data)} às ${esc(j.horario)}` : "Nenhum jogo cadastrado ainda."}
     ${c.dia_jogo ? ` · ${esc(c.dia_jogo)}` : ""}</p></div>
-    <a class="btn" href="/admin">Área administrativa</a></div></header>
+    <a class="btn" href="admin/">Área administrativa</a></div></header>
   <main class="wrap" id="conteudo">`;
 
   if (j) {
@@ -278,7 +278,7 @@ function loginHtml(msg = "") {
       ${field("Senha", `<input name="senha" type="password" autocomplete="current-password" required>`)}
       <button class="primary" type="submit" style="width:100%">Entrar</button>
     </form>
-    <p class="muted small"><a href="/">Voltar para a visão pública</a></p>
+    <p class="muted small"><a href="../">Voltar para a visão pública</a></p>
   </section></main>`;
 }
 
@@ -705,7 +705,7 @@ function renderAdmin() {
     punicoes: punishmentsHtml, config: configHtml, historico: historyHtml }[state.tab]();
   app.innerHTML = `<header class="top"><div class="wrap topbar">
     <div><h1>${esc(cfg().nome_grupo || "FUT ARENA CORINTHINHA - 21h")}</h1><p>Área administrativa</p></div>
-    <div class="row"><a class="btn" href="/">Visão pública</a>
+    <div class="row"><a class="btn" href="../">Visão pública</a>
     <button type="button" data-action="logout">Encerrar sessão</button></div></div></header>
   <main class="wrap" id="conteudo">
     <nav class="tabs" aria-label="Áreas">${TABS.map(([t, l]) =>
