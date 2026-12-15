@@ -65,16 +65,29 @@ Sem o passo 4, ninguém consegue gravar nada — nem com login válido.
 
 1. **Jogadores**: cadastre cada pessoa uma única vez (mensalista ou avulso).
    Pesquise antes para não duplicar. Inativar não apaga o histórico.
-2. **Gestão dos Mensais**: crie o período (datas livres, valor, vencimento) e
-   marque quem continua. Cada selecionado ganha a cobrança do período.
-3. **Jogos**: novo jogo já sugere 7 dias depois do último, copia aluguel e
-   valor do avulso e traz os mensalistas do período aguardando confirmação.
-   Adicione os avulsos já cadastrados.
+2. **Gestão dos Mensais**: crie o período e marque quem continua. Cada
+   selecionado ganha a cobrança do período. O formulário já sugere o mês
+   seguinte ao último período (início dia 1, encerramento no último dia,
+   vencimento dia 5), tudo editável — qualquer intervalo vale.
+   **O início e o encerramento são a referência única do período**: a
+   cobrança nova só nasce ao criar um novo período selecionando os
+   mensalistas, os jogos das quartas-feiras são gerados só dentro dessas
+   datas, e é o **vencimento** que define a inadimplência. No mesmo
+   formulário você informa o **aluguel mensal da quadra** (uma vez por
+   período, não por jogo) e pode deixar marcada a opção de criar
+   automaticamente os jogos de todas as quartas-feiras do período, às
+   21:00 (horário das configurações), sem duplicar datas existentes e com
+   os mensalistas selecionados aguardando confirmação individual.
+3. **Jogos**: por jogo só confirmações e avulsos (R$ 12,00) — não há campo
+   de aluguel no jogo. Novo jogo avulso já sugere 7 dias depois do último,
+   copia o valor do avulso e traz os mensalistas do período aguardando
+   confirmação. Adicione os avulsos já cadastrados.
 4. **Pagamentos**: registre Pix (entra no caixa na hora) ou dinheiro físico
    (só entra depois de confirmar a entrega). Aceita pagamento parcial.
-5. **Paguei a quadra**: no jogo, registra a baixa do aluguel no caixa uma
-   única vez. Dá para desfazer. A cobertura (campo verde) e a quitação são
-   informações separadas, como pedido.
+5. **Paguei a quadra**: no período (Gestão dos Mensais ou Painel), registra
+   a baixa do aluguel **mensal** no caixa uma única vez por mês. Dá para
+   desfazer. A cobertura (campo verde) e a quitação são informações
+   separadas: o campo pode estar 100% verde antes de você pagar o dono.
 6. **Caixa**: saldo, entradas e saídas manuais, totais por modalidade.
 7. **Punições e inadimplentes**: punição com motivo e período bloqueia a
    confirmação (liberação só expressa, registrada). Mensal vencido sem
@@ -85,13 +98,19 @@ Sem o passo 4, ninguém consegue gravar nada — nem com login válido.
 - Saldo do caixa = saldo inicial + pagamentos **recebidos** + movimentos
   manuais − aluguéis já baixados.
 - Pagamento pendente ou dinheiro só avisado **não** entra no saldo.
-- Campo do jogo: valor coberto = caixa aplicável + recebidos dos avulsos do
-  jogo. Como o saldo já inclui todos os recebidos, o "caixa aplicável" é o
-  saldo menos os recebidos daquele jogo — assim nenhum valor entra duas
-  vezes, e as mensalidades recebidas contam na cobertura pelo caixa.
-- Se a quadra já foi paga, o aluguel é somado de volta só para mostrar a
-  cobertura daquele jogo; o saldo real continua sendo o do caixa.
-- Excedente fica no caixa para os próximos jogos.
+- O aluguel da quadra é **mensal**: cada período tem o seu valor e a sua
+  baixa. Por jogo só existem confirmações e avulsos.
+- Campo da visão pública: cobertura do aluguel mensal do período. Valor
+  coberto = saldo disponível do caixa, que já inclui mensalidades e
+  avulsos recebidos — nenhum valor entra duas vezes.
+- Se o aluguel do mês já foi baixado, ele é somado de volta só para mostrar
+  a cobertura daquele período; o saldo real continua sendo o do caixa.
+- Excedente fica no caixa para os próximos meses: mensalista pago fica pago
+  o período inteiro, e a sobra ajuda a cobrir o aluguel do mês seguinte
+  (ela não abate a mensalidade seguinte automaticamente).
+- Cobrança nova só nasce ao criar um novo período selecionando os
+  mensalistas. Início/encerramento definem o período (e quais quartas-feiras
+  viram jogo); o vencimento define a inadimplência.
 
 ## Backup e manutenção
 
@@ -110,6 +129,34 @@ Sem o passo 4, ninguém consegue gravar nada — nem com login válido.
 node tests/finance.test.mjs
 ```
 
-Confere os 5 exemplos do campo financeiro, caixa, inadimplência e leitura de
-valores. O sistema é entregue **sem jogadores, pagamentos ou dados de teste**:
+Confere o campo do aluguel mensal, caixa, inadimplência, quartas-feiras do
+período, sugestão do próximo mensal e leitura de valores. O sistema é entregue **sem jogadores, pagamentos ou dados de teste**:
 só com os valores padrão, o Pix e as regras que você passou.
+
+## Atualização: aluguel mensal + jogos das quartas
+
+Para quem já tinha o sistema no ar com aluguel por jogo:
+
+1. No Supabase, rode `supabase/migracao-aluguel-mensal.sql` no SQL Editor
+   (cria o aluguel mensal no período e zera as colunas legadas dos jogos).
+2. Suba os arquivos novos do site por cima dos antigos no GitHub
+   (o `js/config.js` já preenchido não precisa ser trocado).
+3. Na área administrativa, abra **Gestão dos Mensais**, edite o período
+   vigente e informe o **Aluguel mensal da quadra**.
+4. Para criar de uma vez os jogos das quartas de dezembro/2026
+   (02, 09, 16, 23 e 30/12 às 21:00), rode uma vez
+   `supabase/criar-jogos-quartas.sql` no SQL Editor: ele não duplica datas
+   existentes e vincula os mensalistas do período vigente aguardando
+   confirmação. Nos próximos meses, os jogos das quartas nascem sozinhos
+   ao criar o novo mensal, com a opção marcada no formulário.
+5. Para deixar tudo cadastrado até dezembro/2027, rode depois da migração
+   (passo 1) o arquivo `supabase/cadastrar-ate-dezembro-2027.sql` uma vez
+   no SQL Editor. Ele cria os mensais de dezembro/2026 a dezembro/2027
+   (dia 1 ao último dia, vencimento dia 5, mensalidade R$ 30,00, aluguel
+   mensal das Configurações), vincula todos os mensalistas ativos a cada
+   período, cria os jogos de todas as quartas-feiras às 21:00 e as
+   participações aguardando confirmação — sem duplicar nada se rodar de
+   novo. Dezembro/2026 fica **aberto** e os meses seguintes ficam
+   **planejados**: quando cada mês chegar, confira os mensalistas e o
+   aluguel daquele período na Gestão dos Mensais e mude a situação para
+   aberto. Quem entrar ou sair depois você ajusta período a período.

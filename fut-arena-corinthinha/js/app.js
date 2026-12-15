@@ -1,6 +1,6 @@
 import {
   fmtBRL, parseMoneyToCents, centsToInput, todaySP, fmtDate, fmtDateTime,
-  addDays, escapeHtml as esc, norm, paymentReceived, obligationSummary,
+  addDays, wednesdaysBetween, nextPeriodSuggestion, escapeHtml as esc, norm, paymentReceived, obligationSummary,
   coverage, cashBalance,
 } from "./utils.js";
 import {
@@ -26,7 +26,7 @@ const mensal = (id) => byId(D().mensais, id);
 const jogo = (id) => byId(D().jogos, id);
 const sortedGames = () => [...D().jogos].sort((a, b) => b.data.localeCompare(a.data));
 const sortedMensais = () => [...D().mensais].sort((a, b) => b.inicio.localeCompare(a.inicio));
-const balance = () => cashBalance(cfg(), D().pagamentos, D().movimentos, D().jogos);
+const balance = () => cashBalance(cfg(), D().pagamentos, D().movimentos, D().mensais);
 
 function currentMensal() {
   const t = todaySP(), list = sortedMensais();
@@ -75,18 +75,21 @@ function playerStatus(p) {
   return p.situacao_cadastro === "ativo" ? "ativo" : p.situacao_cadastro;
 }
 
-// Cobertura do aluguel sem contar nada duas vezes: o saldo do caixa já inclui
-// todos os pagamentos recebidos. Separando os recebidos dos avulsos deste jogo,
-// "caixa aplicável + recebidos do jogo" volta a ser exatamente o saldo
-// disponível (somando o aluguel de volta se a quadra já foi paga).
-function gameCoverage(j) {
+// Cobertura do aluguel MENSAL do período, sem contar nada duas vezes: o saldo
+// do caixa já inclui mensalidades e avulsos recebidos. Se o aluguel do mês já
+// foi baixado, ele é somado de volta só para o campo continuar mostrando a
+// cobertura (o saldo real segue sendo o do caixa).
+function mensalCoverage(m) {
+  const aluguel = m.aluguel_centavos || 0;
+  const disponivel = balance() + (m.quadra_paga_em ? aluguel : 0);
+  return { disponivel, aluguel, ...coverage(disponivel, aluguel) };
+}
+// Recebido dos avulsos de um jogo (informativo; já está dentro do saldo).
+function avulsosRecebidosJogo(j) {
   const partIds = D().participacoes.filter((p) => p.jogo_id === j.id).map((p) => p.id);
-  const recebidosJogo = D().pagamentos
+  return D().pagamentos
     .filter((p) => partIds.includes(p.participacao_id) && paymentReceived(p))
     .reduce((a, p) => a + p.valor_centavos, 0);
-  const disponivel = balance() + (j.quadra_paga_em ? j.aluguel_centavos : 0);
-  const caixaAplicavel = disponivel - recebidosJogo;
-  return { recebidosJogo, caixaAplicavel, ...coverage(caixaAplicavel, recebidosJogo, j.aluguel_centavos) };
 }
 
 const STATUS_LABEL = {
@@ -163,7 +166,7 @@ const field = (label, inner) => `<div class="field"><label>${esc(label)}${inner}
 
 function publicHtml() {
   const c = cfg(), j = selGame(), m = selMensal();
-  const cov = j ? gameCoverage(j) : null;
+  const cov = m ? mensalCoverage(m) : null;
   const mensalObs = m ? D().mensalistas.filter((x) => x.mensal_id === m.id).map(mensalObligation) : [];
   const avulsoParts = j ? D().participacoes.filter((p) => p.jogo_id === j.id && p.tipo === "avulso") : [];
   const avulsoObs = avulsoParts.map(avulsoObligation);
@@ -171,9 +174,9 @@ function publicHtml() {
   const avulsoRecebido = avulsoObs.reduce((a, o) => a + o.pago, 0);
   const pendente = [...mensalObs, ...avulsoObs].reduce((a, o) => a + o.restante, 0);
   const confirmados = j ? D().participacoes.filter((p) => p.jogo_id === j.id && p.confirmado).length : 0;
-  const frase = !j ? "" : cov.sobra > 0 ? `Aluguel coberto! Sobra ${fmtBRL(cov.sobra)}.`
-    : cov.falta === 0 ? "Aluguel totalmente coberto!"
-    : `Já cobrimos ${fmtBRL(Math.max(0, cov.coberto))} de ${fmtBRL(j.aluguel_centavos)}. Faltam ${fmtBRL(cov.falta)} para completar o aluguel.`;
+  const frase = !m ? "" : cov.sobra > 0 ? `Aluguel mensal coberto! Sobra ${fmtBRL(cov.sobra)} no caixa.`
+    : cov.falta === 0 ? "Aluguel mensal totalmente coberto!"
+    : `Já cobrimos ${fmtBRL(Math.max(0, cov.coberto))} de ${fmtBRL(cov.aluguel)}. Faltam ${fmtBRL(cov.falta)} para completar o aluguel mensal.`;
 
   let html = `<header class="top"><div class="wrap topbar">
     <div><h1>${esc(c.nome_grupo || "FUT ARENA CORINTHINHA - 21h")}</h1>
@@ -182,31 +185,34 @@ function publicHtml() {
     <a class="btn" href="admin/">Área administrativa</a></div></header>
   <main class="wrap" id="conteudo">`;
 
-  if (j) {
-    html += `<section class="card"><div class="row between"><h2>Cobertura do aluguel</h2>
-      ${field("Jogo", `<select data-change="selGame">${sortedGames().map((g) =>
-        `<option value="${g.id}" ${g.id === j.id ? "selected" : ""}>${fmtDate(g.data)} às ${esc(g.horario)}</option>`).join("")}</select>`)}
+  if (m) {
+    html += `<section class="card"><div class="row between"><h2>Cobertura do aluguel mensal</h2>
+      ${field("Período", `<select data-change="selMensal">${sortedMensais().map((x) =>
+        `<option value="${x.id}" ${x.id === m.id ? "selected" : ""}>${esc(x.nome)}</option>`).join("")}</select>`)}
       </div>
+      <p class="muted">O aluguel da quadra é mensal, uma vez por período. As mensalidades e os avulsos recebidos entram no caixa e cobrem esse valor.</p>
       ${courtSvg(cov.pctVerde)}
       <div class="legend">
         <span><i class="sw" style="background:#1e9e4a"></i> Verde: valor coberto (${fmtBRL(Math.max(0, cov.coberto))})</span>
         <span><i class="sw" style="background:#c62828"></i> Vermelho: valor que falta (${fmtBRL(cov.falta)})</span>
-        <span>Aluguel total: <strong>${fmtBRL(j.aluguel_centavos)}</strong></span>
+        <span>Aluguel mensal: <strong>${fmtBRL(cov.aluguel)}</strong></span>
       </div>
       <p class="big">${esc(frase)}</p>
-      <p>${j.quadra_paga_em
-        ? `<span class="badge b-pago">QUADRA PAGA</span> <span class="muted">em ${fmtDateTime(j.quadra_paga_em)}</span>`
-        : `<span class="badge b-pendente">QUADRA NÃO PAGA</span> <span class="muted">a cobertura acima é o dinheiro disponível; o pagamento ao dono ainda não foi confirmado.</span>`}</p>
-    </section>
-    <section class="card"><h2>Painel financeiro</h2><div class="grid c4">
-      ${stat("Aluguel da quadra", fmtBRL(j.aluguel_centavos))}
+      <p>${m.quadra_paga_em
+        ? `<span class="badge b-pago">QUADRA PAGA</span> <span class="muted">aluguel do mês pago em ${fmtDateTime(m.quadra_paga_em)}</span>`
+        : `<span class="badge b-pendente">QUADRA NÃO PAGA</span> <span class="muted">a cobertura acima é o dinheiro disponível; o pagamento do aluguel do mês ao dono ainda não foi confirmado.</span>`}</p>
+    </section>`;
+  }
+  if (m || j) {
+    html += `<section class="card"><h2>Painel financeiro</h2><div class="grid c4">
+      ${stat("Aluguel mensal da quadra", m ? fmtBRL(cov.aluguel) : "—")}
       ${stat("Saldo do caixa", fmtBRL(balance()), balance() < 0 ? "neg" : "pos")}
       ${stat("Arrecadado dos avulsos neste jogo", fmtBRL(avulsoRecebido), "pos")}
       ${stat("Mensalidades recebidas no período", fmtBRL(mensalRecebido), "pos")}
       ${stat("Total pendente", fmtBRL(pendente), pendente ? "neg" : "")}
-      ${stat("Caixa aplicável ao jogo", fmtBRL(cov.caixaAplicavel))}
-      ${stat("Valor coberto", fmtBRL(Math.max(0, cov.coberto)), "pos")}
-      ${stat("Jogadores confirmados", confirmados)}
+      ${stat("Valor coberto do aluguel mensal", m ? fmtBRL(Math.max(0, cov.coberto)) : "—", "pos")}
+      ${stat("Quadra do mês", m ? (m.quadra_paga_em ? "PAGA" : "NÃO PAGA") : "—")}
+      ${stat("Jogadores confirmados no próximo jogo", confirmados)}
     </div></section>`;
   }
   return { html, m, j, mensalObs, avulsoObs, avulsoRecebido };
@@ -237,7 +243,10 @@ function publicTablesHtml({ m, j, mensalObs, avulsoObs, avulsoRecebido }) {
 
   if (j) {
     const pendAv = avulsoObs.reduce((a, o) => a + o.restante, 0);
-    html += `<section class="card"><h2>Controle dos avulsos — jogo de ${fmtDate(j.data)}</h2>
+    html += `<section class="card"><div class="row between"><h2>Controle dos avulsos — jogo de ${fmtDate(j.data)}</h2>
+    ${field("Jogo", `<select data-change="selGame">${sortedGames().map((g) =>
+      `<option value="${g.id}" ${g.id === j.id ? "selected" : ""}>${fmtDate(g.data)} às ${esc(g.horario)}</option>`).join("")}</select>`)}
+    </div>
     <p class="muted">${avulsoObs.length} avulsos · recebido ${fmtBRL(avulsoRecebido)} · pendente ${fmtBRL(pendAv)}</p>
     <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Cobrado</th><th>Pago</th><th>Situação</th></tr></thead><tbody>
     ${avulsoObs.map((o) => `<tr><td>${esc(playerName(o.jogador_id))}</td><td>${fmtBRL(o.devido)}</td>
@@ -293,8 +302,8 @@ function dashboardHtml() {
   return `<section class="card"><h2>Painel</h2><div class="grid c4">
     ${stat("Saldo do caixa", fmtBRL(balance()), balance() < 0 ? "neg" : "pos")}
     ${stat("Próximo jogo", j ? `${fmtDate(j.data)} ${esc(j.horario)}` : "—")}
-    ${stat("Aluguel", j ? fmtBRL(j.aluguel_centavos) : "—")}
-    ${stat("Quadra", j ? (j.quadra_paga_em ? "PAGA" : "NÃO PAGA") : "—")}
+    ${stat("Aluguel mensal da quadra", m ? fmtBRL(m.aluguel_centavos || 0) : "—")}
+    ${stat("Quadra do mês", m ? (m.quadra_paga_em ? "PAGA" : "NÃO PAGA") : "—")}
     ${stat("Mensalistas no período", mensalObs.length)}
     ${stat("Avulsos no próximo jogo", avulsoObs.length)}
     ${stat("Recebido no mensal vigente", fmtBRL(sum(mensalObs, "pago")), "pos")}
@@ -310,7 +319,7 @@ function dashboardHtml() {
       ["pagamentos", "Registrar pagamento"], ["punicoes", "Aplicar punição"],
       ["punicoes", "Consultar inadimplentes"], ["caixa", "Entrada/saída no caixa"]]
       .map(([t, l]) => `<button type="button" data-action="tab" data-tab="${t}">${l}</button>`).join("")}
-    ${j && !j.quadra_paga_em ? `<button type="button" class="primary" data-action="payCourt" data-id="${j.id}">Paguei a quadra (${fmtDate(j.data)})</button>` : ""}
+    ${m && !m.quadra_paga_em ? `<button type="button" class="primary" data-action="payCourt" data-id="${m.id}">Paguei a quadra do mês (${esc(m.nome)})</button>` : ""}
   </div></section>`;
 }
 
@@ -381,18 +390,26 @@ function playersHtml() {
 }
 
 function mensalFormHtml(m = {}) {
+  // Novo mensal já vem sugerido como o mês seguinte ao último período
+  // (dia 1 ao último dia, vencimento dia 5), tudo editável.
+  const sug = m.id ? {} : nextPeriodSuggestion(sortedMensais()[0]?.encerramento);
   const mensalistas = D().jogadores.filter((p) => p.modalidade === "mensalista" && p.situacao_cadastro === "ativo");
   const vinculados = m.id ? D().mensalistas.filter((x) => x.mensal_id === m.id).map((x) => x.jogador_id) : [];
-  return `<form data-form="mensal" data-id="${m.id || ""}"><div class="grid c2">
-    ${field("Nome do período", `<input name="nome" required placeholder="Ex.: Mensal de dezembro" value="${esc(m.nome || "")}">`)}
-    ${field("Valor (R$)", `<input name="valor" inputmode="decimal" required value="${centsToInput(m.valor_centavos ?? cfg().valor_mensalista_centavos)}">`)}
-    ${field("Início", `<input name="inicio" type="date" required value="${m.inicio || ""}">`)}
-    ${field("Encerramento", `<input name="encerramento" type="date" required value="${m.encerramento || ""}">`)}
-    ${field("Vencimento", `<input name="vencimento" type="date" required value="${m.vencimento || ""}">`)}
+  return `<form data-form="mensal" data-id="${m.id || ""}">
+  ${m.id ? "" : `<p class="muted small">O início e o encerramento definem o período: a cobrança nova só nasce aqui, ao criar o período e selecionar os mensalistas, e os jogos das quartas-feiras são gerados só dentro dessas datas. O vencimento é o que define a inadimplência. As datas já vêm sugeridas como o mês seguinte ao último período, mas você pode mudar.</p>`}
+  <div class="grid c2">
+    ${field("Nome do período", `<input name="nome" required placeholder="Ex.: Mensal de dezembro" value="${esc(m.nome || sug.nome || "")}">`)}
+    ${field("Valor da mensalidade (R$)", `<input name="valor" inputmode="decimal" required value="${centsToInput(m.valor_centavos ?? cfg().valor_mensalista_centavos)}">`)}
+    ${field("Aluguel mensal da quadra (R$)", `<input name="aluguel_mensal" inputmode="decimal" required value="${centsToInput(m.aluguel_centavos ?? sortedMensais()[0]?.aluguel_centavos ?? cfg().aluguel_padrao_centavos)}">`)}
+    ${field("Início do período", `<input name="inicio" type="date" required value="${m.inicio || sug.inicio || ""}">`)}
+    ${field("Encerramento do período", `<input name="encerramento" type="date" required value="${m.encerramento || sug.encerramento || ""}">`)}
+    ${field("Vencimento", `<input name="vencimento" type="date" required value="${m.vencimento || sug.vencimento || ""}">`)}
     ${field("Situação", `<select name="situacao">${["planejado", "aberto", "encerrado"].map((s) =>
       `<option value="${s}" ${m.situacao === s ? "selected" : ""}>${s[0].toUpperCase() + s.slice(1)}</option>`).join("")}</select>`)}
   </div>
-  ${m.id ? "" : `<h3>Quem continua neste período?</h3>
+  ${m.id ? "" : `<label class="check" style="margin-top:12px"><input type="checkbox" name="criar_quartas" checked>
+    Criar os jogos das quartas-feiras do período (às ${esc(cfg().horario_jogo || "21:00")}, sem duplicar datas já existentes)</label>
+  <h3>Quem continua neste período?</h3>
     <p class="muted small">Os selecionados recebem a cobrança do período. Quem não for selecionado não é cobrado.</p>
     <div class="grid c2">${mensalistas.map((p) =>
       `<label class="check"><input type="checkbox" name="jogador" value="${p.id}" checked> ${esc(p.nome)}</label>`).join("")
@@ -409,14 +426,20 @@ function mensaisHtml() {
     && !D().mensalistas.some((x) => x.mensal_id === m.id && x.jogador_id === p.id)) : [];
   return `<section class="card"><h2>${editing ? "Editar mensal" : "Novo mensal"}</h2>${mensalFormHtml(editing || {})}</section>
   <section class="card"><h2>Períodos</h2>
-    <div class="tablewrap"><table><thead><tr><th>Período</th><th>Datas</th><th>Valor</th><th>Situação</th><th>Ações</th></tr></thead><tbody>
-    ${sortedMensais().map((x) => `<tr><td><strong>${esc(x.nome)}</strong></td>
+    <div class="tablewrap"><table><thead><tr><th>Período</th><th>Datas</th><th>Mensalidade</th><th>Aluguel mensal</th><th>Quadra do mês</th><th>Situação</th><th>Ações</th></tr></thead><tbody>
+    ${sortedMensais().map((x) => { const c = mensalCoverage(x); return `<tr><td><strong>${esc(x.nome)}</strong></td>
       <td>${fmtDate(x.inicio)} a ${fmtDate(x.encerramento)}<br><span class="small muted">vence ${fmtDate(x.vencimento)}</span></td>
-      <td>${fmtBRL(x.valor_centavos)}</td><td>${esc(x.situacao)}</td>
+      <td>${fmtBRL(x.valor_centavos)}</td>
+      <td>${fmtBRL(x.aluguel_centavos || 0)}<br><span class="small muted">cobertura ${Math.round(c.pctVerde)}%</span></td>
+      <td>${x.quadra_paga_em ? `<span class="badge b-pago">QUADRA PAGA</span><br><span class="small muted">${fmtDateTime(x.quadra_paga_em)}</span>` : `<span class="badge b-pendente">NÃO PAGA</span>`}</td>
+      <td>${esc(x.situacao)}</td>
       <td><div class="row"><button type="button" class="small" data-action="selMensalAdmin" data-id="${x.id}">Ver</button>
       <button type="button" class="small" data-action="edit" data-kind="mensal" data-id="${x.id}">Editar</button>
-      ${x.situacao !== "encerrado" ? `<button type="button" class="small" data-action="closeMensal" data-id="${x.id}">Encerrar</button>` : ""}</div></td></tr>`).join("")
-      || `<tr><td colspan="5" class="muted">Nenhum período.</td></tr>`}</tbody></table></div></section>
+      ${x.quadra_paga_em
+        ? `<button type="button" class="small" data-action="undoPayCourt" data-id="${x.id}">Desfazer baixa</button>`
+        : `<button type="button" class="small primary" data-action="payCourt" data-id="${x.id}">Paguei a quadra</button>`}
+      ${x.situacao !== "encerrado" ? `<button type="button" class="small" data-action="closeMensal" data-id="${x.id}">Encerrar</button>` : ""}</div></td></tr>`; }).join("")
+      || `<tr><td colspan="7" class="muted">Nenhum período.</td></tr>`}</tbody></table></div></section>
   ${m ? `<section class="card"><h2>${esc(m.nome)} — cobranças</h2>
     <p class="muted">Recebido ${fmtBRL(obs.reduce((a, o) => a + o.pago, 0))} · pendente ${fmtBRL(obs.reduce((a, o) => a + o.restante, 0))}</p>
     <div class="tablewrap"><table><thead><tr><th>Mensalista</th><th>Devido</th><th>Pago</th><th>Restante</th><th>Situação</th><th>Ações</th></tr></thead><tbody>
@@ -438,14 +461,12 @@ function gameFormHtml(j = {}) {
   return `<form data-form="game" data-id="${j.id || ""}"><div class="grid c2">
     ${field("Data", `<input name="data" type="date" required value="${dataSugerida}">`)}
     ${field("Horário", `<input name="horario" type="time" required value="${esc(j.horario || cfg().horario_jogo || "21:00")}">`)}
-    ${field("Aluguel da quadra (R$)", `<input name="aluguel" inputmode="decimal" required
-      value="${centsToInput(j.aluguel_centavos ?? last?.aluguel_centavos ?? cfg().aluguel_padrao_centavos)}">`)}
     ${field("Valor do avulso (R$)", `<input name="valor_avulso" inputmode="decimal" required
       value="${centsToInput(j.valor_avulso_centavos ?? last?.valor_avulso_centavos ?? cfg().valor_avulso_centavos)}">`)}
     ${field("Observações", `<input name="observacoes" value="${esc(j.observacoes || "")}">`)}
   </div><div class="row"><button class="primary" type="submit">${j.id ? "Salvar jogo" : "Criar jogo"}</button>
   ${j.id ? `<button type="button" data-action="cancelEdit" data-kind="game">Cancelar</button>` : ""}</div>
-  ${j.id ? "" : `<p class="muted small">Ao criar, os mensalistas do período vigente entram na lista aguardando confirmação individual.</p>`}
+  ${j.id ? "" : `<p class="muted small">O aluguel da quadra é mensal e fica no período (Gestão dos Mensais), não no jogo. Ao criar, os mensalistas do período vigente entram na lista aguardando confirmação individual.</p>`}
   </form>`;
 }
 
@@ -457,7 +478,6 @@ function gamesHtml() {
   const avulsoParts = parts.filter((p) => p.tipo === "avulso");
   const fora = j ? D().jogadores.filter((p) => p.situacao_cadastro === "ativo"
     && !parts.some((x) => x.jogador_id === p.id)) : [];
-  const cov = j ? gameCoverage(j) : null;
   const partRow = (p) => {
     const o = p.tipo === "avulso" ? avulsoObligation(p) : null;
     const pun = activePunishment(p.jogador_id);
@@ -471,23 +491,22 @@ function gamesHtml() {
       </div></td></tr>`;
   };
   return `<section class="card"><h2>${editing ? "Editar jogo" : "Novo jogo"}</h2>${gameFormHtml(editing || {})}</section>
-  <section class="card"><h2>Jogos</h2><div class="tablewrap"><table>
-    <thead><tr><th>Data</th><th>Aluguel</th><th>Cobertura</th><th>Quadra</th><th>Ações</th></tr></thead><tbody>
-    ${sortedGames().map((g) => { const c = gameCoverage(g); return `<tr>
-      <td><strong>${fmtDate(g.data)}</strong> ${esc(g.horario)}</td><td>${fmtBRL(g.aluguel_centavos)}</td>
-      <td>${Math.round(c.pctVerde)}% (${fmtBRL(Math.max(0, c.coberto))})</td>
-      <td>${g.quadra_paga_em ? `<span class="badge b-pago">QUADRA PAGA</span>` : `<span class="badge b-pendente">NÃO PAGA</span>`}</td>
+  <section class="card"><h2>Jogos</h2>
+    <p class="muted small">Por jogo só confirmações e avulsos. O aluguel da quadra é mensal, na Gestão dos Mensais.</p>
+    <div class="tablewrap"><table>
+    <thead><tr><th>Data</th><th>Valor do avulso</th><th>Confirmados</th><th>Avulsos recebidos</th><th>Ações</th></tr></thead><tbody>
+    ${sortedGames().map((g) => `<tr>
+      <td><strong>${fmtDate(g.data)}</strong> ${esc(g.horario)}</td><td>${fmtBRL(g.valor_avulso_centavos)}</td>
+      <td>${D().participacoes.filter((x) => x.jogo_id === g.id && x.confirmado).length}</td>
+      <td>${fmtBRL(avulsosRecebidosJogo(g))}</td>
       <td><div class="row"><button type="button" class="small" data-action="selGameAdmin" data-id="${g.id}">Ver</button>
       <button type="button" class="small" data-action="edit" data-kind="game" data-id="${g.id}">Editar</button>
-      ${g.quadra_paga_em
-        ? `<button type="button" class="small" data-action="undoPayCourt" data-id="${g.id}">Desfazer baixa</button>`
-        : `<button type="button" class="small primary" data-action="payCourt" data-id="${g.id}">Paguei a quadra</button>`}
-      <button type="button" class="small danger" data-action="deleteGame" data-id="${g.id}">Excluir</button></div></td></tr>`; }).join("")
+      <button type="button" class="small danger" data-action="deleteGame" data-id="${g.id}">Excluir</button></div></td></tr>`).join("")
       || `<tr><td colspan="5" class="muted">Nenhum jogo.</td></tr>`}</tbody></table></div></section>
   ${j ? `<section class="card"><h2>Jogo de ${fmtDate(j.data)} às ${esc(j.horario)}</h2>
-    ${courtSvg(cov.pctVerde)}
-    <p class="muted">Caixa aplicável ${fmtBRL(cov.caixaAplicavel)} + avulsos recebidos ${fmtBRL(cov.recebidosJogo)}
-      = coberto ${fmtBRL(Math.max(0, cov.coberto))} de ${fmtBRL(j.aluguel_centavos)}${cov.falta ? ` · faltam ${fmtBRL(cov.falta)}` : ""}${cov.sobra ? ` · sobra ${fmtBRL(cov.sobra)}` : ""}</p>
+    <p class="muted">Avulsos recebidos neste jogo: <strong>${fmtBRL(avulsosRecebidosJogo(j))}</strong>
+      · pendente dos avulsos: ${fmtBRL(avulsoParts.map(avulsoObligation).reduce((a, o) => a + o.restante, 0))}
+      · o aluguel da quadra é mensal e fica no período.</p>
     <h3>Mensalistas do período (${mensalParts.filter((p) => p.confirmado).length}/${mensalParts.length} confirmados)</h3>
     <div class="tablewrap"><table><tbody>${mensalParts.map(partRow).join("") || `<tr><td class="muted">Nenhum.</td></tr>`}</tbody></table></div>
     <h3>Avulsos (${avulsoParts.length})</h3>
@@ -588,7 +607,7 @@ function cashHtml() {
   const deAvulso = recebidos.filter((p) => p.participacao_id).reduce((a, p) => a + p.valor_centavos, 0);
   const pendente = allObligations().reduce((a, o) => a + o.restante, 0);
   const despesas = D().movimentos.filter((m) => m.valor_centavos < 0).reduce((a, m) => a - m.valor_centavos, 0);
-  const alugueis = D().jogos.filter((j) => j.quadra_paga_em).reduce((a, j) => a + j.aluguel_centavos, 0);
+  const alugueis = D().mensais.filter((m) => m.quadra_paga_em).reduce((a, m) => a + (m.aluguel_centavos || 0), 0);
   const editing = state.edit.movement ? byId(D().movimentos, state.edit.movement) : null;
   const movs = [...D().movimentos].sort((a, b) => String(b.criado_em).localeCompare(String(a.criado_em)));
   return `<section class="card"><h2>Caixa do grupo</h2>
@@ -599,7 +618,7 @@ function cashHtml() {
       ${stat("Recebido de avulsos", fmtBRL(deAvulso), "pos")}
       ${stat("Total pendente", fmtBRL(pendente), "neg")}
       ${stat("Despesas manuais", fmtBRL(despesas), "neg")}
-      ${stat("Aluguéis pagos", fmtBRL(alugueis), "neg")}
+      ${stat("Aluguéis mensais pagos", fmtBRL(alugueis), "neg")}
       ${stat("Sobras/déficit (saldo)", fmtBRL(balance()), balance() < 0 ? "neg" : "pos")}
     </div></section>
   <section class="card tint"><h2>${editing ? "Editar movimento" : "Entrada ou saída manual"}</h2>
@@ -619,8 +638,9 @@ function cashHtml() {
       <button type="button" class="small danger" data-action="deleteMovement" data-id="${m.id}">Remover</button></div></td></tr>`).join("")
       || `<tr><td colspan="4" class="muted">Nenhum movimento manual.</td></tr>`}</tbody></table></div>
     <h3>Aluguéis baixados</h3>
-    <p class="small">${D().jogos.filter((j) => j.quadra_paga_em).map((j) =>
-      `Jogo de ${fmtDate(j.data)}: −${fmtBRL(j.aluguel_centavos)} em ${fmtDateTime(j.quadra_paga_em)}`).join("<br>") || "Nenhum."}</p>
+    <p class="small">${[...D().mensais].filter((m) => m.quadra_paga_em)
+      .sort((a, b) => String(b.quadra_paga_em).localeCompare(String(a.quadra_paga_em))).map((m) =>
+      `${esc(m.nome)}: −${fmtBRL(m.aluguel_centavos || 0)} em ${fmtDateTime(m.quadra_paga_em)}`).join("<br>") || "Nenhum."}</p>
   </section>`;
 }
 
@@ -665,7 +685,7 @@ function configHtml() {
     ${field("Responsável financeiro", `<input name="responsavel_financeiro" value="${esc(c.responsavel_financeiro || "")}">`)}
     ${field("Valor padrão do mensalista (R$)", `<input name="valor_mensalista" inputmode="decimal" value="${centsToInput(c.valor_mensalista_centavos)}">`)}
     ${field("Valor padrão do avulso (R$)", `<input name="valor_avulso" inputmode="decimal" value="${centsToInput(c.valor_avulso_centavos)}">`)}
-    ${field("Aluguel padrão da quadra (R$)", `<input name="aluguel_padrao" inputmode="decimal" value="${centsToInput(c.aluguel_padrao_centavos)}">`)}
+    ${field("Aluguel mensal padrão da quadra (R$)", `<input name="aluguel_padrao" inputmode="decimal" value="${centsToInput(c.aluguel_padrao_centavos)}">`)}
     ${field("Saldo inicial do caixa (R$)", `<input name="saldo_inicial" inputmode="decimal" value="${centsToInput(c.saldo_inicial_centavos)}">`)}
     ${field("Dia dos jogos", `<input name="dia_jogo" placeholder="Ex.: Terças-feiras" value="${esc(c.dia_jogo || "")}">`)}
     ${field("Horário dos jogos", `<input name="horario_jogo" type="time" value="${esc(c.horario_jogo || "21:00")}">`)}
@@ -676,7 +696,7 @@ function configHtml() {
     ${field("Telefone para comprovante", `<input name="telefone_comprovante" value="${esc(c.telefone_comprovante || "")}">`)}
   </div>
   ${field("Regras do grupo (linhas com ## viram título; linhas com - viram item)", `<textarea name="regras" rows="14">${esc(c.regras || "")}</textarea>`)}
-  <p class="muted small">Alterar os valores padrão não muda cobranças já criadas: cada mensal e cada jogo guarda o seu valor.</p>
+  <p class="muted small">Alterar os valores padrão não muda cobranças já criadas: cada mensal guarda a mensalidade e o aluguel mensal dele, e cada jogo guarda o valor do avulso dele.</p>
   <button class="primary" type="submit">Salvar configurações</button></form></section>
   <section class="card"><h2>Senha do administrador</h2>
     <form data-form="password"><div class="grid c2">
@@ -747,16 +767,41 @@ const formHandlers = {
   async mensal(fd, id) {
     const row = { nome: fd.get("nome").trim(), inicio: fd.get("inicio"),
       encerramento: fd.get("encerramento"), vencimento: fd.get("vencimento"),
-      valor_centavos: money(fd, "valor"), situacao: fd.get("situacao") };
+      valor_centavos: money(fd, "valor"),
+      aluguel_centavos: money(fd, "aluguel_mensal"), situacao: fd.get("situacao") };
+    let jogosCriados = 0;
     if (id) { await updateRow("mensais", id, row); state.edit.mensal = null; }
     else {
       const novo = await insertRow("mensais", row);
       const ids = fd.getAll("jogador");
       if (ids.length) await insertRows("mensalistas_periodos", ids.map((jogador_id) =>
         ({ mensal_id: novo.id, jogador_id, valor_centavos: row.valor_centavos })));
+      // Jogos de todas as quartas-feiras do período, sem duplicar datas.
+      if (fd.get("criar_quartas") === "on") {
+        const datas = wednesdaysBetween(row.inicio, row.encerramento);
+        const existentes = new Map(D().jogos.map((g) => [g.data, g]));
+        const jogosDoPeriodo = [];
+        for (const data of datas) {
+          if (existentes.has(data)) { jogosDoPeriodo.push(existentes.get(data)); continue; }
+          const jogoNovo = await insertRow("jogos", { data,
+            horario: cfg().horario_jogo || "21:00",
+            aluguel_centavos: 0, quadra_paga_em: null,
+            valor_avulso_centavos: cfg().valor_avulso_centavos ?? 1200,
+            observacoes: "" });
+          jogosDoPeriodo.push(jogoNovo); jogosCriados++;
+        }
+        const parts = [];
+        for (const g of jogosDoPeriodo) for (const jogador_id of ids) {
+          if (!D().participacoes.some((x) => x.jogo_id === g.id && x.jogador_id === jogador_id))
+            parts.push({ jogo_id: g.id, jogador_id, tipo: "mensalista",
+              confirmado: false, valor_centavos: 0 });
+        }
+        if (parts.length) await insertRows("participacoes", parts);
+      }
       state.selMensal = novo.id;
     }
-    await refresh(); toast("Mensal salvo.");
+    await refresh();
+    toast(jogosCriados ? `Mensal salvo e ${jogosCriados} jogo(s) de quarta-feira criado(s).` : "Mensal salvo.");
   },
   async addMensalista(fd, mensalId) {
     await insertRow("mensalistas_periodos", { mensal_id: mensalId,
@@ -765,7 +810,8 @@ const formHandlers = {
   },
   async game(fd, id) {
     const row = { data: fd.get("data"), horario: fd.get("horario"),
-      aluguel_centavos: money(fd, "aluguel"), valor_avulso_centavos: money(fd, "valor_avulso"),
+      aluguel_centavos: 0, quadra_paga_em: null,
+      valor_avulso_centavos: money(fd, "valor_avulso"),
       observacoes: fd.get("observacoes").trim() };
     if (id) { await updateRow("jogos", id, row); state.edit.game = null; }
     else {
@@ -912,14 +958,14 @@ const clickHandlers = {
     await deleteRow("punicoes", el.dataset.id); await refresh(); toast("Punição removida.");
   },
   async payCourt(el) {
-    const j = jogo(el.dataset.id);
-    if (!confirm(`Confirmar que você pagou ${fmtBRL(j.aluguel_centavos)} da quadra do jogo de ${fmtDate(j.data)}? O valor sai do caixa uma única vez.`)) return;
-    await updateRow("jogos", j.id, { quadra_paga_em: new Date().toISOString() });
-    await refresh(); toast("Quadra paga. Baixa registrada no caixa.");
+    const m = mensal(el.dataset.id);
+    if (!confirm(`Confirmar que você pagou ${fmtBRL(m.aluguel_centavos || 0)} do aluguel mensal da quadra (${m.nome})? O valor sai do caixa uma única vez.`)) return;
+    await updateRow("mensais", m.id, { quadra_paga_em: new Date().toISOString() });
+    await refresh(); toast("Quadra do mês paga. Baixa registrada no caixa.");
   },
   async undoPayCourt(el) {
-    if (!confirm("Desfazer a baixa do aluguel? O valor volta ao saldo do caixa.")) return;
-    await updateRow("jogos", el.dataset.id, { quadra_paga_em: null });
+    if (!confirm("Desfazer a baixa do aluguel mensal? O valor volta ao saldo do caixa.")) return;
+    await updateRow("mensais", el.dataset.id, { quadra_paga_em: null });
     await refresh(); toast("Baixa desfeita.");
   },
   async deleteGame(el) {

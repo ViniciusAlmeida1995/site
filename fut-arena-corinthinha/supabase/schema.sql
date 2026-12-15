@@ -51,6 +51,9 @@ create table if not exists public.mensais (
   encerramento date not null,
   vencimento date not null,
   valor_centavos int not null check (valor_centavos >= 0),
+  -- Aluguel da quadra é MENSAL: um valor por período, baixado uma vez.
+  aluguel_centavos int not null default 0 check (aluguel_centavos >= 0),
+  quadra_paga_em timestamptz,
   situacao text not null default 'aberto'
     check (situacao in ('planejado','aberto','encerrado')),
   criado_em timestamptz not null default now(),
@@ -67,6 +70,9 @@ create table if not exists public.mensalistas_periodos (
   unique (mensal_id, jogador_id)
 );
 
+-- Por jogo só existem confirmações e avulsos. As colunas aluguel_centavos e
+-- quadra_paga_em são legadas (o aluguel é mensal, fica em mensais), mantidas
+-- zeradas e sem uso para não quebrar bancos já criados.
 create table if not exists public.jogos (
   id uuid primary key default gen_random_uuid(),
   data date not null,
@@ -202,14 +208,15 @@ create or replace view public.publico_jogadores as
   from public.jogadores;
 
 create or replace view public.publico_mensais as
-  select id, nome, inicio, encerramento, vencimento, valor_centavos, situacao
+  select id, nome, inicio, encerramento, vencimento, valor_centavos, situacao,
+    aluguel_centavos, quadra_paga_em
   from public.mensais;
 
 create or replace view public.publico_mensalistas_periodos as
   select id, mensal_id, jogador_id, valor_centavos from public.mensalistas_periodos;
 
 create or replace view public.publico_jogos as
-  select id, data, horario, aluguel_centavos, valor_avulso_centavos, quadra_paga_em
+  select id, data, horario, valor_avulso_centavos
   from public.jogos;
 
 create or replace view public.publico_participacoes as

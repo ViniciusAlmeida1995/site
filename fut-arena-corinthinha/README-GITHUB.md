@@ -55,3 +55,14 @@ pagamentos nem o caixa.
   no GitHub está com a URL e a chave anon preenchidas.
 - Backup: use o botão de cópia de segurança na área administrativa e também
   os backups do Supabase (Database > Backups).
+
+## Atualizar o site (ex.: aluguel mensal)
+
+1. Se a atualização tiver arquivo de migração em `supabase/`
+   (ex.: `migracao-aluguel-mensal.sql`), rode ele primeiro no SQL Editor
+   do Supabase.
+2. Suba os arquivos alterados por cima dos antigos no GitHub
+   (**Add file > Upload files**). Não precisa trocar o `js/config.js`
+   já preenchido.
+3. Aguarde 1 ou 2 minutos e recarregue o site. Os dados ficam no Supabase,
+   então atualizar o site não apaga jogadores, pagamentos nem o caixa.
