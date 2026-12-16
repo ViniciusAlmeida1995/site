@@ -75,8 +75,9 @@ export async function currentSession() {
 }
 
 export async function login(usuario, senha) {
-  // "administrador" usa o e-mail do config.js; "sorteio" e "confirmacao"
-  // usam os e-mails internos padrão; e-mail completo digitado passa direto.
+  // "administrador" usa o e-mail do config.js; qualquer outro login curto
+  // (sorteio, confirmacao ou outro administrador) vira e-mail interno;
+  // e-mail completo digitado passa direto.
   const email = String(usuario).trim().toLowerCase() === "administrador"
     ? ADMIN_EMAIL : emailDoUsuario(usuario);
   const { data, error } = await supabase.auth.signInWithPassword({ email, password: senha });

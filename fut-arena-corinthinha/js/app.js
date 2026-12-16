@@ -796,31 +796,38 @@ function usuariosHtml() {
       <button type="button" data-action="recarregarUsuarios">Tentar de novo</button>`;
   }
   const lista = state.usuarios || [];
-  const linha = (u) => `<tr><td><strong>${esc(u.nome || PAPEL_USUARIO_LABEL[u.papel] || u.papel)}</strong>
-      <span class="muted small">${esc(u.email || "")}</span></td>
-    <td>${esc(PAPEL_USUARIO_LABEL[u.papel] || u.papel)}</td>
-    <td>${u.papel === "admin" ? `<span class="muted small">Acesso total</span>` : `
-      <form data-form="redefinirSenhaUsuario" data-id="${esc(u.papel)}" class="row">
+  const meuId = state.session?.user?.id;
+  const linha = (u) => {
+    const eu = u.id === meuId;
+    const loginCurto = u.usuario || String(u.email || "").split("@")[0];
+    return `<tr><td><strong>${esc(u.nome || PAPEL_USUARIO_LABEL[u.papel] || u.papel)}</strong>${eu ? ` <span class="muted small">(você)</span>` : ""}
+      <div class="muted small">Login: ${esc(loginCurto)} · ${esc(u.email || "")}</div></td>
+    <td>${esc(PAPEL_USUARIO_LABEL[u.papel] || u.papel)}${u.papel === "admin" ? `<div class="muted small">Acesso total</div>` : ""}</td>
+    <td><form data-form="redefinirSenhaUsuario" data-id="${esc(u.id)}" class="row">
         <input name="senha" type="password" minlength="8" required placeholder="Nova senha" autocomplete="new-password" aria-label="Nova senha">
         <button type="submit" class="small">Redefinir senha</button>
-        <button type="button" class="small danger" data-action="revogarUsuario" data-id="${esc(u.papel)}">Revogar acesso</button>
-      </form>`}</td></tr>`;
+        ${eu ? `<span class="muted small">Você não pode revogar o próprio acesso.</span>`
+          : `<button type="button" class="small danger" data-action="revogarUsuario" data-id="${esc(u.id)}" data-nome="${esc(u.nome || loginCurto)}" data-papel="${esc(u.papel)}">Revogar acesso</button>`}
+      </form></td></tr>`;
+  };
   return `<div class="tablewrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Ações</th></tr></thead>
     <tbody>${lista.map(linha).join("") || `<tr><td colspan="3" class="muted">Nenhum usuário.</td></tr>`}</tbody></table></div>
   <h3>Criar usuário</h3>
   <form data-form="criarUsuario"><div class="grid c3">
-    ${field("Perfil", `<select name="papel">
+    ${field("Perfil", `<select name="papel" data-change="papelUsuario">
+      <option value="admin">Administrador (acesso total)</option>
       <option value="sorteio">Sorteio (só sortear times)</option>
       <option value="confirmacao">Confirmação (só confirmar jogadores)</option></select>`)}
+    <div class="field" data-campo-usuario><label>Nome de login<input name="usuario" placeholder="Ex.: leonardo" autocomplete="off" required pattern="[A-Za-z0-9.-]{3,30}" title="3 a 30 caracteres: letras, números, ponto ou hífen, sem espaços nem acentos"></label></div>
     ${field("Nome (opcional)", `<input name="nome" placeholder="Ex.: Nome de quem vai usar">`)}
     ${field("Senha", `<input name="senha" type="password" minlength="8" required autocomplete="new-password">`)}
   </div><button class="primary" type="submit">Criar usuário</button>
-  <p class="muted small">Um usuário por perfil: o login é "sorteio" ou "confirmacao". Se já existir, use Redefinir senha na lista acima.</p></form>`;
+  <p class="muted small">Administrador novo entra com o nome de login que você definir (ex.: "leonardo"). Sorteio e confirmação têm login fixo ("sorteio" e "confirmacao"), um usuário por perfil; se já existir, use Redefinir senha na lista acima. Você não pode revogar o próprio acesso nem o último administrador.</p></form>`;
 }
 
 function usuariosPageHtml() {
   return `<section class="card"><h2>Usuários de acesso</h2>
-    <p class="muted">Crie aqui os acessos de <strong>sorteio</strong> e de <strong>confirmação</strong>, sem abrir o Supabase. Eles entram no mesmo endereço do admin, com o login curto do perfil e a senha que você definir. O resultado do sorteio continua público, sem login.</p>
+    <p class="muted">Crie aqui novos <strong>administradores</strong> e os acessos de <strong>sorteio</strong> e de <strong>confirmação</strong>, sem abrir o Supabase. Todos entram no mesmo endereço do admin, com o login curto e a senha que você definir. O resultado do sorteio continua público, sem login.</p>
     ${usuariosHtml()}
   </section>`;
 }
@@ -1100,13 +1107,15 @@ Object.assign(formHandlers, {
     await refresh(); toast("Configurações salvas.");
   },
   async criarUsuario(fd) {
-    const data = await gerenciarUsuarios({ acao: "criar", papel: fd.get("papel"),
+    const papel = fd.get("papel");
+    const data = await gerenciarUsuarios({ acao: "criar", papel,
+      usuario: papel === "admin" ? (fd.get("usuario") || "").trim() : "",
       nome: fd.get("nome").trim(), senha: fd.get("senha") });
     state.usuarios = data.usuarios || []; state.usuariosErro = "";
-    renderAdmin(); toast("Usuário criado. Ele já pode entrar com o login do perfil.");
+    renderAdmin(); toast("Usuário criado. Ele já pode entrar com o login definido.");
   },
-  async redefinirSenhaUsuario(fd, papel) {
-    const data = await gerenciarUsuarios({ acao: "redefinir_senha", papel, senha: fd.get("senha") });
+  async redefinirSenhaUsuario(fd, id) {
+    const data = await gerenciarUsuarios({ acao: "redefinir_senha", id, senha: fd.get("senha") });
     state.usuarios = data.usuarios || []; state.usuariosErro = "";
     renderAdmin(); toast("Senha redefinida.");
   },
@@ -1120,9 +1129,10 @@ Object.assign(formHandlers, {
 const clickHandlers = {
   recarregarUsuarios() { state.usuarios = undefined; state.usuariosErro = ""; renderAdmin(); },
   async revogarUsuario(el) {
-    const rotulo = el.dataset.id === "sorteio" ? "sorteio" : "confirmação";
-    if (!confirm(`Revogar o acesso do usuário de ${rotulo}? Ele não conseguirá mais entrar.`)) return;
-    const data = await gerenciarUsuarios({ acao: "revogar", papel: el.dataset.id });
+    const quem = el.dataset.nome || "este usuário";
+    const rotulo = PAPEL_USUARIO_LABEL[el.dataset.papel] || el.dataset.papel || "";
+    if (!confirm(`Revogar o acesso de ${quem} (${rotulo})? Ele não conseguirá mais entrar.`)) return;
+    const data = await gerenciarUsuarios({ acao: "revogar", id: el.dataset.id });
     state.usuarios = data.usuarios || []; state.usuariosErro = "";
     renderAdmin(); toast("Acesso revogado.");
   },
@@ -1279,6 +1289,13 @@ document.addEventListener("change", async (e) => {
   if (el.dataset.change === "selMensal") { state.selMensal = el.value; renderPublic(); }
   if (el.dataset.filter) { state.filters[el.dataset.filter] = el.value; renderAdmin(); }
   if (el.dataset.change === "obligation") { state.edit.obligation = el.value; renderAdmin(); }
+  if (el.dataset.change === "papelUsuario") {
+    const campo = el.closest("form").querySelector("[data-campo-usuario]");
+    const admin = el.value === "admin";
+    campo.style.display = admin ? "" : "none";
+    campo.querySelector("input").required = admin;
+    if (admin) campo.querySelector("input").focus();
+  }
   if (el.dataset.change === "tipoPunicao") {
     const form = el.closest("form");
     const manual = el.value === "manual";

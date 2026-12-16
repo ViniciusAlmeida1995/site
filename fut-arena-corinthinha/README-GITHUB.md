@@ -84,7 +84,8 @@ comandos da seção "Perfis de usuário" do `README.md`. Eles entram no
    `supabase/functions/gerenciar-usuarios/index.ts`).
 3. Suba os arquivos do pacote por cima no GitHub, sem trocar o
    `js/config.js`, e aguarde o Pages republicar.
-4. Crie os usuários de sorteio e confirmação pela tela
-   (Configurações → Usuários de acesso).
+4. Crie os usuários de sorteio e confirmação pela tela (aba **Usuários**);
+   outros administradores também podem ser criados ali, cada um com o
+   próprio login.
 5. Cadastre os telefones dos jogadores para o botão
    **Cobrar no WhatsApp** funcionar.

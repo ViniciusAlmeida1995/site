@@ -169,9 +169,24 @@ export const EMAILS_POR_USUARIO = {
   sorteio: "sorteio@fut-arena-corinthinha.local",
   confirmacao: "confirmacao@fut-arena-corinthinha.local",
 };
-export function emailDoUsuario(usuario) {
+// Login curto de administrador criado pela tela: minúsculas sem acento,
+// letras/números/ponto/hífen, 3 a 30 caracteres, começando e terminando
+// com letra ou número. Devolve o login normalizado ou null se inválido.
+export function validarUsuarioLogin(usuario) {
   const u = norm(usuario);
-  return EMAILS_POR_USUARIO[u] || String(usuario ?? "").trim();
+  if (u.length < 3 || u.length > 30) return null;
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(u)) return null;
+  if (u.includes("..") || u.includes("--") || u.includes(".-") || u.includes("-.")) return null;
+  return u;
+}
+export function emailDoUsuario(usuario) {
+  const bruto = String(usuario ?? "").trim();
+  if (bruto.includes("@")) return bruto.toLowerCase();
+  const u = norm(usuario);
+  if (EMAILS_POR_USUARIO[u]) return EMAILS_POR_USUARIO[u];
+  // Qualquer outro login curto (ex.: outro administrador) vira e-mail interno.
+  const login = validarUsuarioLogin(u);
+  return login ? `${login}@fut-arena-corinthinha.local` : bruto;
 }
 export const PAPEL_LABEL = {
   admin: "Administrador",

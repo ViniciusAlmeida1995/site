@@ -195,7 +195,7 @@ Para quem já tinha o sistema no ar:
 
 ## Perfis de usuário
 
-Além do administrador (acesso total), dá para criar dois logins limitados.
+Dá para criar outros administradores (acesso total, cada um com login próprio) e dois logins limitados.
 A proteção é no banco (políticas de acesso + funções RPC com checagem de
 papel), não só escondendo botões: mesmo chamando a API direto, o perfil
 limitado não lê pagamentos/caixa nem grava fora do que pode.
@@ -209,11 +209,14 @@ limitado não lê pagamentos/caixa nem grava fora do que pode.
 O resultado do sorteio continua **público**: aparece na visão pública, sem
 login, para todo o grupo.
 
-### Criar os usuários de sorteio e confirmação pela tela (recomendado)
+### Criar usuários pela tela (recomendado)
 
 Depois de publicar a função uma única vez (passo abaixo), o administrador
-cria, redefine a senha e revoga os usuários de sorteio e confirmação direto
-em **Configurações → Usuários de acesso**, sem abrir o Supabase.
+cria, redefine a senha e revoga administradores e os usuários de sorteio
+e confirmação direto na aba **Usuários**, sem abrir o Supabase. Ao criar um
+administrador, defina o nome de login dele (ex.: `leonardo`); sorteio e
+confirmação têm login fixo. Ninguém revoga o próprio acesso nem o último
+administrador restante.
 
 **Passo único: publicar a função `gerenciar-usuarios`**
 
@@ -227,7 +230,7 @@ em **Configurações → Usuários de acesso**, sem abrir o Supabase.
 Pronto. A função roda no servidor do Supabase e é a única que usa a chave
 `service_role` (injetada pela plataforma); essa chave nunca vai para o site
 nem para o GitHub. A função só aceita chamadas de quem estiver logado como
-administrador e nunca cria, altera ou apaga um administrador.
+administrador.
 
 Alternativa pela linha de comando, com o Supabase CLI instalado e logado:
 
@@ -286,9 +289,9 @@ Para quem já tinha os perfis no ar, nesta ordem:
 2. Suba os arquivos novos do site por cima dos antigos no GitHub
    (o `js/config.js` já preenchido não precisa ser trocado) e aguarde o
    site republicar.
-3. Entre como administrador e use **Configurações → Usuários de acesso**
-   para criar os usuários de sorteio e confirmação, redefinir senhas e
-   revogar acessos. Não precisa de migração nova no banco.
+3. Entre como administrador e use a aba **Usuários** para criar
+   administradores e os usuários de sorteio e confirmação, redefinir
+   senhas e revogar acessos. Não precisa de migração nova no banco.
 
 ## Atualização completa (sorteio + perfis + usuários pela tela + cobrança no WhatsApp)
 
@@ -307,8 +310,9 @@ tela. Ordem única de aplicação:
 3. Suba os arquivos do pacote por cima no GitHub
    (**Add file → Upload files**), **sem trocar o `js/config.js`** já
    preenchido, e aguarde o Pages republicar.
-4. Entre como administrador em **Configurações → Usuários de acesso** e
-   crie os usuários de **sorteio** e **confirmação** com as senhas.
+4. Entre como administrador na aba **Usuários** e crie os usuários de
+   **sorteio** e **confirmação** com as senhas (e outros administradores,
+   se quiser, cada um com o próprio login).
 5. Cadastre o **telefone** de cada jogador na ficha dele
    (aba **Jogadores → Editar**): é ele que o botão **Cobrar no WhatsApp**
    usa para abrir a conversa com a mensagem pronta. Sem telefone, o botão
