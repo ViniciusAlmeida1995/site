@@ -1,20 +1,23 @@
 import {
   fmtBRL, parseMoneyToCents, centsToInput, todaySP, fmtDate, fmtDateTime,
   addDays, wednesdaysBetween, nextPeriodSuggestion, escapeHtml as esc, norm, paymentReceived, obligationSummary,
-  coverage, cashBalance,
+  coverage, cashBalance, sortearTimes, PAPEL_LABEL, podeSortear, podeConfirmar,
+  linkCobrancaWhatsApp, punicaoVigente, punicaoAtivaDoJogador,
+  nomeDaPunicao, valoresPublicos,
 } from "./utils.js";
 import {
-  configured, supabase, loadPublic, loadAdmin, currentSession, login, logout,
-  isAdmin, changePassword, insertRow, insertRows, updateRow, deleteRow, upsertRows,
+  configured, supabase, loadPublic, loadByRole, currentSession, login, logout,
+  getPapel, sortearTimesRpc, confirmarParticipacaoRpc, gerenciarUsuarios,
+  changePassword, insertRow, insertRows, updateRow, deleteRow, upsertRows,
 } from "./data.js";
 
 const app = document.getElementById("app");
 const toastEl = document.getElementById("toast");
 const state = {
   route: location.pathname.includes("/admin") ? "admin" : "publico",
-  data: null, session: null, adminOk: false, tab: "painel",
+  data: null, session: null, papel: null, nomeUsuario: "", tab: "painel",
   selGame: null, selMensal: null, edit: {}, filters: {}, search: "",
-  detailPlayer: null, signature: "",
+  detailPlayer: null, signature: "", usuarios: undefined, usuariosErro: "",
 };
 
 const D = () => state.data;
@@ -59,14 +62,33 @@ function avulsoObligation(part) {
     rotulo: j ? `Jogo de ${fmtDate(j.data)}` : "Jogo", vencimento: j?.data,
     ...obligationSummary(part.valor_centavos, paymentsOfParticipacao(part.id), j?.data) };
 }
+
+// Botão "Cobrar no WhatsApp" (só administrador): abre o wa.me do jogador com
+// a mensagem pronta; nada é enviado automaticamente. Sem telefone válido na
+// ficha, o botão fica desabilitado com o aviso para cadastrar.
+function cobrarWhatsBtn(o) {
+  if (state.papel !== "admin" || !o || o.restante <= 0) return "";
+  const jog = player(o.jogador_id);
+  const c = cfg();
+  const link = linkCobrancaWhatsApp({
+    telefone: jog?.telefone, nome: playerName(o.jogador_id), tipo: o.tipo,
+    rotulo: o.rotulo, restanteCentavos: o.restante, vencimento: o.vencimento,
+    diasAtraso: o.diasAtraso, pixChave: c.pix_chave,
+    pixBeneficiario: c.pix_beneficiario,
+    telefoneComprovante: c.telefone_comprovante, nomeGrupo: c.nome_grupo,
+  });
+  if (!link)
+    return `<button type="button" class="small" disabled title="Cadastre o telefone na ficha do jogador (aba Jogadores > Editar) para cobrar pelo WhatsApp">Cobrar no WhatsApp (sem telefone)</button>`;
+  return `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener">Cobrar no WhatsApp</a>`;
+}
+
 const allObligations = () => [
   ...D().mensalistas.map(mensalObligation),
   ...D().participacoes.filter((p) => p.tipo === "avulso").map(avulsoObligation),
 ];
-const activePunishment = (jogadorId) => {
-  const t = todaySP();
-  return D().punicoes.find((p) => p.jogador_id === jogadorId && p.inicio <= t && t <= p.encerramento);
-};
+const activePunishment = (jogadorId) => punicaoAtivaDoJogador(D().punicoes, jogadorId);
+const punishmentName = (p) => nomeDaPunicao(p, p.jogador_id ? playerName(p.jogador_id) : null);
+const activePunishments = () => D().punicoes.filter((p) => punicaoVigente(p));
 function playerStatus(p) {
   if (activePunishment(p.id)) return "punido";
   const obs = allObligations().filter((o) => o.jogador_id === p.id);
@@ -90,6 +112,41 @@ function avulsosRecebidosJogo(j) {
   return D().pagamentos
     .filter((p) => partIds.includes(p.participacao_id) && paymentReceived(p))
     .reduce((a, p) => a + p.valor_centavos, 0);
+}
+
+// Times sorteados de um jogo: só confirmados com time_numero, agrupados
+// por número (Time 1, Time 2...). Desconfirmado nunca aparece num time.
+function teamsOfGame(j) {
+  const parts = D().participacoes.filter((x) =>
+    x.jogo_id === j.id && x.confirmado && x.time_numero != null);
+  const times = new Map();
+  for (const part of parts) {
+    if (!times.has(part.time_numero)) times.set(part.time_numero, []);
+    times.get(part.time_numero).push(part);
+  }
+  return [...times.entries()].sort((a, b) => a[0] - b[0])
+    .map(([numero, membros]) => ({ numero, membros }));
+}
+function teamsGridHtml(j) {
+  const times = teamsOfGame(j);
+  if (!times.length)
+    return `<p class="muted">O sorteio dos times ainda não foi feito para este jogo.</p>`;
+  return `<div class="grid c3">${times.map(({ numero, membros }) => `
+    <div class="stat"><div class="l">${membros.length < 6
+      ? `Próximo — aguardando completar (${membros.length} de 6)` : `Time ${numero}`}</div>
+      <ol style="margin:8px 0 0;padding-left:22px">${membros.map((x) =>
+        `<li>${esc(playerName(x.jogador_id))}</li>`).join("")}</ol></div>`).join("")}</div>`;
+}
+function teamsWhatsText(j) {
+  const times = teamsOfGame(j);
+  const linhas = [`FUT ARENA CORINTHINHA - 21h`,
+    `Times do jogo de ${fmtDate(j.data)} às ${j.horario}`, ""];
+  for (const { numero, membros } of times) {
+    linhas.push(membros.length < 6 ? "Próximo (aguardando completar):" : `Time ${numero}:`);
+    membros.forEach((x, i) => linhas.push(`${i + 1}. ${playerName(x.jogador_id)}`));
+    linhas.push("");
+  }
+  return linhas.join("\n").trim();
 }
 
 const STATUS_LABEL = {
@@ -229,29 +286,54 @@ function publicTablesHtml({ m, j, mensalObs, avulsoObs, avulsoRecebido }) {
   if (m) {
     html += `<p class="muted">${fmtDate(m.inicio)} a ${fmtDate(m.encerramento)} · vencimento ${fmtDate(m.vencimento)} ·
       ${mensalObs.length} mensalistas · ${pagos} pagos · ${mensalObs.length - pagos - inad} pendentes · ${inad} inadimplentes</p>
-    <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Status</th><th>Devido</th><th>Pago</th><th>Restante</th></tr></thead><tbody>
+    <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Devido</th><th>Pago</th><th>Restante</th><th>Motivo da punição</th><th>Situação</th></tr></thead><tbody>
     ${mensalObs.map((o) => {
       const p = player(o.jogador_id);
-      const st = activePunishment(o.jogador_id) ? "punido" : o.situacao;
+      const pun = activePunishment(o.jogador_id);
+      const v = valoresPublicos(o, pun);
+      const st = pun ? "punido" : o.situacao;
       return `<tr><td>${esc(playerName(o.jogador_id))}${p?.apelido ? ` <span class="muted">(${esc(p.nome)})</span>` : ""}</td>
-        <td>${badge(st)}${o.diasAtraso ? ` <span class="small neg">${o.diasAtraso} dias de atraso</span>` : ""}</td>
-        <td>${fmtBRL(o.devido)}</td><td>${fmtBRL(o.pago)}</td><td>${fmtBRL(o.restante)}</td></tr>`;
-    }).join("") || `<tr><td colspan="5" class="muted">Nenhum mensalista neste período.</td></tr>`}
+        <td>${fmtBRL(v.devido)}</td><td>${fmtBRL(v.pago)}</td><td>${fmtBRL(v.restante)}</td>
+        <td>${pun ? esc(pun.motivo || "—") : `<span class="muted">—</span>`}</td>
+        <td>${badge(st)}${!pun && o.diasAtraso ? ` <span class="small neg">${o.diasAtraso} dias de atraso</span>` : ""}</td></tr>`;
+    }).join("") || `<tr><td colspan="6" class="muted">Nenhum mensalista neste período.</td></tr>`}
     </tbody></table></div>`;
   } else html += `<p class="muted">Nenhum mensal cadastrado ainda.</p>`;
   html += `</section>`;
 
   if (j) {
+    html += `<section class="card"><h2>Times sorteados — jogo de ${fmtDate(j.data)} às ${esc(j.horario)}</h2>
+    <p class="muted">Times de 6, sorteados entre os jogadores confirmados.</p>
+    ${teamsGridHtml(j)}</section>`;
     const pendAv = avulsoObs.reduce((a, o) => a + o.restante, 0);
     html += `<section class="card"><div class="row between"><h2>Controle dos avulsos — jogo de ${fmtDate(j.data)}</h2>
     ${field("Jogo", `<select data-change="selGame">${sortedGames().map((g) =>
       `<option value="${g.id}" ${g.id === j.id ? "selected" : ""}>${fmtDate(g.data)} às ${esc(g.horario)}</option>`).join("")}</select>`)}
     </div>
     <p class="muted">${avulsoObs.length} avulsos · recebido ${fmtBRL(avulsoRecebido)} · pendente ${fmtBRL(pendAv)}</p>
-    <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Cobrado</th><th>Pago</th><th>Situação</th></tr></thead><tbody>
-    ${avulsoObs.map((o) => `<tr><td>${esc(playerName(o.jogador_id))}</td><td>${fmtBRL(o.devido)}</td>
-      <td>${fmtBRL(o.pago)}</td><td>${badge(activePunishment(o.jogador_id) ? "punido" : o.situacao, "avulso")}</td></tr>`).join("")
-      || `<tr><td colspan="4" class="muted">Nenhum avulso neste jogo ainda.</td></tr>`}
+    <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Cobrado</th><th>Pago</th><th>Restante</th><th>Motivo da punição</th><th>Situação</th></tr></thead><tbody>
+    ${avulsoObs.map((o) => {
+      const pun = activePunishment(o.jogador_id);
+      const v = valoresPublicos(o, pun);
+      return `<tr><td>${esc(playerName(o.jogador_id))}</td><td>${fmtBRL(v.devido)}</td>
+      <td>${fmtBRL(v.pago)}</td><td>${fmtBRL(v.restante)}</td>
+      <td>${pun ? esc(pun.motivo || "—") : `<span class="muted">—</span>`}</td>
+      <td>${badge(pun ? "punido" : o.situacao, "avulso")}</td></tr>`;
+    }).join("")
+      || `<tr><td colspan="6" class="muted">Nenhum avulso neste jogo ainda.</td></tr>`}
+    </tbody></table></div></section>`;
+  }
+
+  const punidosAtivos = activePunishments()
+    .sort((a, b) => punishmentName(a).localeCompare(punishmentName(b)));
+  if (punidosAtivos.length) {
+    html += `<section class="card"><h2>Punidos</h2>
+    <p class="muted">Jogadores e nomes punidos no momento. Os valores aparecem zerados enquanto a punição estiver vigente.</p>
+    <div class="tablewrap"><table><thead><tr><th>Nome</th><th>Devido</th><th>Pago</th><th>Restante</th><th>Motivo da punição</th><th>Situação</th></tr></thead><tbody>
+    ${punidosAtivos.map((p) => `<tr><td>${esc(punishmentName(p))}${p.jogador_id ? "" : ` <span class="muted small">(sem cadastro)</span>`}</td>
+      <td>${fmtBRL(0)}</td><td>${fmtBRL(0)}</td><td>${fmtBRL(0)}</td>
+      <td>${esc(p.motivo || "—")}</td>
+      <td>${badge("punido")} <span class="muted small">${fmtDate(p.inicio)} a ${fmtDate(p.encerramento)}</span></td></tr>`).join("")}
     </tbody></table></div></section>`;
   }
 
@@ -279,7 +361,7 @@ const TABS = [["painel", "Painel"], ["jogadores", "Jogadores"], ["mensais", "Ges
 
 function loginHtml(msg = "") {
   return `<header class="top"><div class="wrap"><h1>FUT ARENA CORINTHINHA - 21h</h1>
-    <p>Área administrativa</p></div></header>
+    <p>Área restrita — administrador, sorteio ou confirmação</p></div></header>
   <main class="wrap" id="conteudo"><section class="card" style="max-width:440px;margin:auto">
     <h2>Entrar</h2>${msg ? `<p class="neg">${esc(msg)}</p>` : ""}
     <form data-form="login">
@@ -297,7 +379,7 @@ function dashboardHtml() {
   const avulsoObs = j ? D().participacoes.filter((p) => p.jogo_id === j.id && p.tipo === "avulso").map(avulsoObligation) : [];
   const obs = allObligations();
   const inad = new Set(obs.filter((o) => o.tipo === "mensal" && o.situacao === "inadimplente").map((o) => o.jogador_id));
-  const punidos = new Set(D().punicoes.filter((p) => activePunishment(p.jogador_id)).map((p) => p.jogador_id));
+  const punidos = new Set(activePunishments().map((p) => p.jogador_id || `manual:${p.id}`));
   const sum = (list, k) => list.reduce((a, o) => a + o[k], 0);
   return `<section class="card"><h2>Painel</h2><div class="grid c4">
     ${stat("Saldo do caixa", fmtBRL(balance()), balance() < 0 ? "neg" : "pos")}
@@ -446,7 +528,7 @@ function mensaisHtml() {
     ${obs.map((o) => `<tr><td>${esc(playerName(o.jogador_id))}</td><td>${fmtBRL(o.devido)}</td><td>${fmtBRL(o.pago)}</td>
       <td>${fmtBRL(o.restante)}</td><td>${badge(activePunishment(o.jogador_id) ? "punido" : o.situacao)}
       ${o.diasAtraso ? `<span class="small neg">${o.diasAtraso} dias</span>` : ""}</td>
-      <td><button type="button" class="small" data-action="payObligation" data-kind="mensal" data-id="${o.id}">Registrar pagamento</button></td></tr>`).join("")
+      <td><div class="row"><button type="button" class="small" data-action="payObligation" data-kind="mensal" data-id="${o.id}">Registrar pagamento</button>${cobrarWhatsBtn(o)}</div></td></tr>`).join("")
       || `<tr><td colspan="6" class="muted">Sem mensalistas vinculados.</td></tr>`}</tbody></table></div>
     ${fora.length ? `<form data-form="addMensalista" data-id="${m.id}"><h3>Adicionar mensalista ao período</h3>
       <div class="row">${field("Jogador", `<select name="jogador_id">${fora.map((p) =>
@@ -486,7 +568,7 @@ function gamesHtml() {
       <td>${o ? `${fmtBRL(o.pago)} de ${fmtBRL(o.devido)} ${badge(o.situacao, "avulso")}` : "Mensalidade do período"}</td>
       <td><div class="row">
         <button type="button" class="small" data-action="toggleConfirm" data-id="${p.id}">${p.confirmado ? "Desconfirmar" : "Confirmar"}</button>
-        ${o ? `<button type="button" class="small" data-action="payObligation" data-kind="avulso" data-id="${p.id}">Pagamento</button>` : ""}
+        ${o ? `<button type="button" class="small" data-action="payObligation" data-kind="avulso" data-id="${p.id}">Pagamento</button>${cobrarWhatsBtn(o)}` : ""}
         <button type="button" class="small danger" data-action="removePart" data-id="${p.id}">Remover</button>
       </div></td></tr>`;
   };
@@ -507,6 +589,13 @@ function gamesHtml() {
     <p class="muted">Avulsos recebidos neste jogo: <strong>${fmtBRL(avulsosRecebidosJogo(j))}</strong>
       · pendente dos avulsos: ${fmtBRL(avulsoParts.map(avulsoObligation).reduce((a, o) => a + o.restante, 0))}
       · o aluguel da quadra é mensal e fica no período.</p>
+    <h3>Sorteio de times</h3>
+    <p class="muted">Times de 6, sorteados só entre os ${parts.filter((p) => p.confirmado).length} confirmados deste jogo. Quem sobrar fica no Próximo, aguardando completar. Ninguém confirmado fica de fora.</p>
+    <div class="row" style="margin-bottom:12px">
+      <button type="button" class="primary" data-action="drawTeams" data-id="${j.id}">${teamsOfGame(j).length ? "Refazer sorteio" : "Sortear times"}</button>
+      ${teamsOfGame(j).length ? `<button type="button" data-action="copyTeams" data-id="${j.id}">Copiar times para o WhatsApp</button>` : ""}
+    </div>
+    ${teamsGridHtml(j)}
     <h3>Mensalistas do período (${mensalParts.filter((p) => p.confirmado).length}/${mensalParts.length} confirmados)</h3>
     <div class="tablewrap"><table><tbody>${mensalParts.map(partRow).join("") || `<tr><td class="muted">Nenhum.</td></tr>`}</tbody></table></div>
     <h3>Avulsos (${avulsoParts.length})</h3>
@@ -651,12 +740,19 @@ function punishmentsHtml() {
     <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Período</th><th>Devido</th><th>Pago</th><th>Restante</th><th>Atraso</th><th>Ações</th></tr></thead><tbody>
     ${inad.map((o) => `<tr><td>${esc(playerName(o.jogador_id))}</td><td>${esc(o.rotulo)}</td><td>${fmtBRL(o.devido)}</td>
       <td>${fmtBRL(o.pago)}</td><td>${fmtBRL(o.restante)}</td><td class="neg">${o.diasAtraso} dias</td>
-      <td><button type="button" class="small" data-action="payObligation" data-kind="mensal" data-id="${o.id}">Registrar pagamento</button></td></tr>`).join("")
+      <td><div class="row"><button type="button" class="small" data-action="payObligation" data-kind="mensal" data-id="${o.id}">Registrar pagamento</button>${cobrarWhatsBtn(o)}</div></td></tr>`).join("")
       || `<tr><td colspan="7" class="muted">Ninguém inadimplente.</td></tr>`}</tbody></table></div></section>
   <section class="card"><h2>${editing ? "Editar punição" : "Aplicar punição"}</h2>
-    <form data-form="punishment" data-id="${editing?.id || ""}"><div class="grid c2">
-      ${field("Jogador", `<select name="jogador_id">${[...D().jogadores].sort((a, b) => a.nome.localeCompare(b.nome)).map((p) =>
+    <form data-form="punishment" data-id="${editing?.id || ""}">
+    <div class="row" role="radiogroup" aria-label="Tipo de punição">
+      <label class="check"><input type="radio" name="tipo_punicao" value="cadastrado" data-change="tipoPunicao" ${editing?.nome_manual ? "" : "checked"}> Jogador cadastrado</label>
+      <label class="check"><input type="radio" name="tipo_punicao" value="manual" data-change="tipoPunicao" ${editing?.nome_manual ? "checked" : ""}> Nome manual (sem cadastro)</label>
+    </div>
+    <p class="muted small">Nome manual é para quem não tem cadastro de jogador (ex.: pessoa que não é mais bem-vinda no grupo). Não entra em cobrança, mensal, sorteio nem confirmação.</p>
+    <div class="grid c2">
+      ${field("Jogador cadastrado", `<select name="jogador_id" ${editing?.nome_manual ? "disabled" : ""}>${[...D().jogadores].sort((a, b) => a.nome.localeCompare(b.nome)).map((p) =>
         `<option value="${p.id}" ${editing?.jogador_id === p.id ? "selected" : ""}>${esc(p.nome)}</option>`).join("")}</select>`)}
+      ${field("Nome manual (sem cadastro)", `<input name="nome_manual" placeholder="Ex.: Fulano" value="${esc(editing?.nome_manual || "")}" ${editing?.nome_manual ? "" : "disabled"}>`)}
       ${field("Motivo", `<input name="motivo" required value="${esc(editing?.motivo || "")}">`)}
       ${field("Início", `<input name="inicio" type="date" required value="${editing?.inicio || todaySP()}">`)}
       ${field("Encerramento", `<input name="encerramento" type="date" required value="${editing?.encerramento || ""}">`)}
@@ -669,12 +765,57 @@ function punishmentsHtml() {
     <h3>Punições registradas</h3>
     <div class="tablewrap"><table><thead><tr><th>Jogador</th><th>Período</th><th>Motivo</th><th>Impedido</th><th>Ações</th></tr></thead><tbody>
     ${[...D().punicoes].sort((a, b) => b.inicio.localeCompare(a.inicio)).map((p) => `<tr>
-      <td>${esc(playerName(p.jogador_id))} ${activePunishment(p.jogador_id)?.id === p.id ? badge("punido") : ""}</td>
+      <td>${esc(punishmentName(p))}${p.jogador_id ? "" : ` <span class="muted small">(sem cadastro)</span>`} ${punicaoVigente(p) ? badge("punido") : ""}</td>
       <td>${fmtDate(p.inicio)} a ${fmtDate(p.encerramento)}</td><td>${esc(p.motivo)}</td>
       <td>${p.impedido ? "Sim" : "Não"}</td>
       <td><div class="row"><button type="button" class="small" data-action="edit" data-kind="punishment" data-id="${p.id}">Editar</button>
       <button type="button" class="small danger" data-action="deletePunishment" data-id="${p.id}">Remover</button></div></td></tr>`).join("")
       || `<tr><td colspan="5" class="muted">Nenhuma punição.</td></tr>`}</tbody></table></div></section>`;
+}
+
+
+const PAPEL_USUARIO_LABEL = { admin: "Administrador", sorteio: "Sorteio", confirmacao: "Confirmação" };
+
+async function carregarUsuarios() {
+  try {
+    const data = await gerenciarUsuarios({ acao: "listar" });
+    state.usuarios = data.usuarios || []; state.usuariosErro = "";
+  } catch (err) {
+    state.usuarios = null; state.usuariosErro = err.message;
+  }
+  if (state.tab === "config" && state.papel === "admin") renderAdmin();
+}
+
+function usuariosHtml() {
+  if (state.usuarios === undefined) {
+    carregarUsuarios();
+    return `<p class="muted">Carregando usuários…</p>`;
+  }
+  if (state.usuariosErro) {
+    return `<p class="neg">${esc(state.usuariosErro)}</p>
+      <button type="button" data-action="recarregarUsuarios">Tentar de novo</button>`;
+  }
+  const lista = state.usuarios || [];
+  const linha = (u) => `<tr><td><strong>${esc(u.nome || PAPEL_USUARIO_LABEL[u.papel] || u.papel)}</strong>
+      <span class="muted small">${esc(u.email || "")}</span></td>
+    <td>${esc(PAPEL_USUARIO_LABEL[u.papel] || u.papel)}</td>
+    <td>${u.papel === "admin" ? `<span class="muted small">Acesso total</span>` : `
+      <form data-form="redefinirSenhaUsuario" data-id="${esc(u.papel)}" class="row">
+        <input name="senha" type="password" minlength="8" required placeholder="Nova senha" autocomplete="new-password" aria-label="Nova senha">
+        <button type="submit" class="small">Redefinir senha</button>
+        <button type="button" class="small danger" data-action="revogarUsuario" data-id="${esc(u.papel)}">Revogar acesso</button>
+      </form>`}</td></tr>`;
+  return `<div class="tablewrap"><table><thead><tr><th>Usuário</th><th>Perfil</th><th>Ações</th></tr></thead>
+    <tbody>${lista.map(linha).join("") || `<tr><td colspan="3" class="muted">Nenhum usuário.</td></tr>`}</tbody></table></div>
+  <h3>Criar usuário</h3>
+  <form data-form="criarUsuario"><div class="grid c3">
+    ${field("Perfil", `<select name="papel">
+      <option value="sorteio">Sorteio (só sortear times)</option>
+      <option value="confirmacao">Confirmação (só confirmar jogadores)</option></select>`)}
+    ${field("Nome (opcional)", `<input name="nome" placeholder="Ex.: Nome de quem vai usar">`)}
+    ${field("Senha", `<input name="senha" type="password" minlength="8" required autocomplete="new-password">`)}
+  </div><button class="primary" type="submit">Criar usuário</button>
+  <p class="muted small">Um usuário por perfil: o login é "sorteio" ou "confirmacao". Se já existir, use Redefinir senha na lista acima.</p></form>`;
 }
 
 function configHtml() {
@@ -703,6 +844,11 @@ function configHtml() {
       ${field("Nova senha", `<input name="nova" type="password" minlength="8" required autocomplete="new-password">`)}
       ${field("Repita a nova senha", `<input name="repete" type="password" minlength="8" required autocomplete="new-password">`)}
     </div><button type="submit">Alterar senha</button></form></section>
+
+  <section class="card"><h2>Usuários de acesso</h2>
+    <p class="muted">Crie aqui os acessos de <strong>sorteio</strong> e de <strong>confirmação</strong>, sem abrir o Supabase. Eles entram no mesmo endereço do admin, com o login curto do perfil e a senha que você definir. O resultado do sorteio continua público, sem login.</p>
+    ${usuariosHtml()}
+  </section>
   <section class="card"><h2>Cópia de segurança</h2>
     <p class="muted">Baixe um arquivo com todos os dados. Para restaurar, envie o arquivo: os registros são gravados por cima dos atuais com o mesmo identificador.</p>
     <div class="row"><button type="button" data-action="exportBackup">Baixar cópia (JSON)</button>
@@ -719,7 +865,62 @@ function historyHtml() {
     || `<tr><td colspan="3" class="muted">Sem registros.</td></tr>`}</tbody></table></div></section>`;
 }
 
+// Tela dos perfis limitados: só a lista de jogos e o detalhe do jogo
+// selecionado, com as ações do perfil. Nada de financeiro, cadastro ou
+// configurações — e o banco também bloqueia (RLS + RPC).
+function limitedGamesHtml() {
+  const j = selGame();
+  const parts = j ? D().participacoes.filter((x) => x.jogo_id === j.id) : [];
+  const confirmados = parts.filter((x) => x.confirmado);
+  const partRow = (part) => `<tr>
+    <td>${esc(playerName(part.jogador_id))} <span class="muted">(${part.tipo === "mensalista" ? "mensalista" : "avulso"})</span></td>
+    <td>${part.confirmado ? `<span class="badge b-pago">Confirmado</span>` : `<span class="badge b-pendente">Aguardando</span>`}</td>
+    ${state.papel === "confirmacao" ? `<td><button type="button" class="small${part.confirmado ? "" : " primary"}"
+      data-action="toggleConfirm" data-id="${part.id}">${part.confirmado ? "Desconfirmar" : "Confirmar"}</button></td>` : ""}
+  </tr>`;
+  const lista = [...parts].sort((a, b) =>
+    a.tipo.localeCompare(b.tipo) || playerName(a.jogador_id).localeCompare(playerName(b.jogador_id)));
+  return `<section class="card"><h2>Jogos</h2>
+    <div class="tablewrap"><table>
+    <thead><tr><th>Data</th><th>Confirmados</th><th>Ações</th></tr></thead><tbody>
+    ${sortedGames().map((g) => `<tr>
+      <td><strong>${fmtDate(g.data)}</strong> ${esc(g.horario)}</td>
+      <td>${D().participacoes.filter((x) => x.jogo_id === g.id && x.confirmado).length}</td>
+      <td><button type="button" class="small" data-action="selGameAdmin" data-id="${g.id}">Ver</button></td></tr>`).join("")
+      || `<tr><td colspan="3" class="muted">Nenhum jogo.</td></tr>`}</tbody></table></div></section>
+  ${j ? `<section class="card"><h2>Jogo de ${fmtDate(j.data)} às ${esc(j.horario)}</h2>
+    <p class="muted">${confirmados.length} jogador(es) confirmado(s) de ${parts.length} na lista.</p>
+    ${state.papel === "sorteio" ? `
+    <h3>Sorteio de times</h3>
+    <p class="muted">Times de 6, sorteados só entre os confirmados deste jogo. Quem sobrar fica no Próximo, aguardando completar. Ninguém confirmado fica de fora. O resultado aparece na visão pública.</p>
+    <div class="row" style="margin-bottom:12px">
+      <button type="button" class="primary" data-action="drawTeams" data-id="${j.id}">${teamsOfGame(j).length ? "Refazer sorteio" : "Sortear times"}</button>
+      ${teamsOfGame(j).length ? `<button type="button" data-action="copyTeams" data-id="${j.id}">Copiar times para o WhatsApp</button>` : ""}
+    </div>
+    ${teamsGridHtml(j)}
+    <h3>Confirmados (${confirmados.length})</h3>
+    <div class="tablewrap"><table><tbody>
+    ${confirmados.map(partRow).join("") || `<tr><td class="muted">Nenhum jogador confirmado ainda.</td></tr>`}
+    </tbody></table></div>` : `
+    <h3>Confirmar jogadores</h3>
+    <p class="muted">Toque em Confirmar ou Desconfirmar para atualizar a lista deste jogo. Quem for desconfirmado sai do time sorteado.</p>
+    <div class="tablewrap"><table><tbody>
+    ${lista.map(partRow).join("") || `<tr><td class="muted">Nenhum jogador neste jogo ainda.</td></tr>`}
+    </tbody></table></div>`}
+  </section>` : ""}`;
+}
+
+function renderLimited() {
+  app.innerHTML = `<header class="top"><div class="wrap topbar">
+    <div><h1>${esc(cfg().nome_grupo || "FUT ARENA CORINTHINHA - 21h")}</h1>
+    <p>${esc(PAPEL_LABEL[state.papel] || "Área restrita")}${state.nomeUsuario ? ` — ${esc(state.nomeUsuario)}` : ""}</p></div>
+    <div class="row"><a class="btn" href="../">Visão pública</a>
+    <button type="button" data-action="logout">Encerrar sessão</button></div></div></header>
+  <main class="wrap" id="conteudo">${limitedGamesHtml()}</main>`;
+}
+
 function renderAdmin() {
+  if (state.papel !== "admin") { renderLimited(); return; }
   const body = { painel: dashboardHtml, jogadores: playersHtml, mensais: mensaisHtml,
     jogos: gamesHtml, pagamentos: paymentsHtml, caixa: cashHtml,
     punicoes: punishmentsHtml, config: configHtml, historico: historyHtml }[state.tab]();
@@ -734,7 +935,7 @@ function renderAdmin() {
 }
 
 async function refresh() {
-  state.data = state.route === "admin" && state.session ? await loadAdmin() : await loadPublic();
+  state.data = state.route === "admin" && state.session ? await loadByRole(state.papel) : await loadPublic();
   state.signature = JSON.stringify(state.data);
   if (state.route === "admin") renderAdmin(); else renderPublic();
 }
@@ -749,8 +950,13 @@ function money(fd, name, { allowZero = true, allowNegative = false } = {}) {
 const formHandlers = {
   async login(fd) {
     state.session = await login(fd.get("usuario"), fd.get("senha"));
-    state.adminOk = await isAdmin(state.session.user.id);
-    if (!state.adminOk) throw new Error("Login válido, mas este usuário ainda não é administrador. Veja o passo 4 do README.");
+    const perfil = await getPapel(state.session.user.id);
+    if (!perfil) {
+      await logout(); state.session = null;
+      throw new Error("Login válido, mas este usuário não tem perfil de acesso. Peça ao administrador para vincular o perfil (veja o README).");
+    }
+    state.papel = perfil.papel; state.nomeUsuario = perfil.nome;
+    state.tab = state.papel === "admin" ? "painel" : "jogos";
     await refresh();
     toast("Bem-vindo!");
   },
@@ -864,7 +1070,12 @@ Object.assign(formHandlers, {
     state.edit.movement = null; await refresh(); toast("Movimento salvo.");
   },
   async punishment(fd, id) {
-    const row = { jogador_id: fd.get("jogador_id"), motivo: fd.get("motivo").trim(),
+    const manual = fd.get("tipo_punicao") === "manual";
+    const nomeManual = String(fd.get("nome_manual") || "").trim();
+    if (manual && !nomeManual) throw new Error("Digite o nome manual da pessoa punida.");
+    if (!manual && !fd.get("jogador_id")) throw new Error("Escolha o jogador cadastrado ou use o nome manual.");
+    const row = { jogador_id: manual ? null : fd.get("jogador_id"),
+      nome_manual: manual ? nomeManual : null, motivo: fd.get("motivo").trim(),
       inicio: fd.get("inicio"), encerramento: fd.get("encerramento"),
       observacao: fd.get("observacao").trim(), impedido: fd.get("impedido") === "on" };
     if (id) await updateRow("punicoes", id, row); else await insertRow("punicoes", row);
@@ -885,6 +1096,17 @@ Object.assign(formHandlers, {
     });
     await refresh(); toast("Configurações salvas.");
   },
+  async criarUsuario(fd) {
+    const data = await gerenciarUsuarios({ acao: "criar", papel: fd.get("papel"),
+      nome: fd.get("nome").trim(), senha: fd.get("senha") });
+    state.usuarios = data.usuarios || []; state.usuariosErro = "";
+    renderAdmin(); toast("Usuário criado. Ele já pode entrar com o login do perfil.");
+  },
+  async redefinirSenhaUsuario(fd, papel) {
+    const data = await gerenciarUsuarios({ acao: "redefinir_senha", papel, senha: fd.get("senha") });
+    state.usuarios = data.usuarios || []; state.usuariosErro = "";
+    renderAdmin(); toast("Senha redefinida.");
+  },
   async password(fd) {
     if (fd.get("nova") !== fd.get("repete")) throw new Error("As senhas não conferem.");
     await changePassword(fd.get("nova"));
@@ -893,8 +1115,16 @@ Object.assign(formHandlers, {
 });
 
 const clickHandlers = {
+  recarregarUsuarios() { state.usuarios = undefined; state.usuariosErro = ""; renderAdmin(); },
+  async revogarUsuario(el) {
+    const rotulo = el.dataset.id === "sorteio" ? "sorteio" : "confirmação";
+    if (!confirm(`Revogar o acesso do usuário de ${rotulo}? Ele não conseguirá mais entrar.`)) return;
+    const data = await gerenciarUsuarios({ acao: "revogar", papel: el.dataset.id });
+    state.usuarios = data.usuarios || []; state.usuariosErro = "";
+    renderAdmin(); toast("Acesso revogado.");
+  },
   tab: (el) => { state.tab = el.dataset.tab; renderAdmin(); window.scrollTo(0, 0); },
-  async logout() { await logout(); state.session = null; app.innerHTML = loginHtml(); },
+  async logout() { await logout(); state.session = null; state.papel = null; state.nomeUsuario = ""; app.innerHTML = loginHtml(); },
   async copyPix() {
     await navigator.clipboard.writeText(cfg().pix_chave || "");
     toast("Chave Pix copiada.");
@@ -915,15 +1145,45 @@ const clickHandlers = {
     await refresh(); toast("Mensal encerrado.");
   },
   async toggleConfirm(el) {
+    if (!podeConfirmar(state.papel)) { toast("Seu perfil não confirma jogadores."); return; }
     const p = byId(D().participacoes, el.dataset.id);
+    if (state.papel === "confirmacao") {
+      await confirmarParticipacaoRpc(p.id, !p.confirmado);
+      await refresh();
+      return;
+    }
     const pun = activePunishment(p.jogador_id);
     const patch = { confirmado: !p.confirmado };
+    if (p.confirmado) patch.time_numero = null; // desconfirmou: sai do time sorteado
     if (!p.confirmado && pun?.impedido) {
       if (!confirm(`${playerName(p.jogador_id)} está punido e impedido. Liberar mesmo assim? A exceção fica registrada.`)) return;
       patch.liberacao_excecao = `Liberado pelo administrador em ${fmtDateTime(new Date())}`;
     }
     await updateRow("participacoes", p.id, patch);
     await refresh();
+  },
+  async drawTeams(el) {
+    if (!podeSortear(state.papel)) { toast("Seu perfil não sorteia times."); return; }
+    const j = jogo(el.dataset.id);
+    const parts = D().participacoes.filter((x) => x.jogo_id === j.id);
+    const confirmados = parts.filter((x) => x.confirmado);
+    if (confirmados.length < 2) {
+      toast("Confirme pelo menos 2 jogadores para sortear os times.");
+      return;
+    }
+    if (teamsOfGame(j).length &&
+        !confirm("Já existe um sorteio para este jogo. Refazer e trocar todos os times?")) return;
+    const times = sortearTimes(confirmados, 6);
+    const atribuicoes = times.flatMap((membros, i) =>
+      membros.map((part) => ({ participacao_id: part.id, time_numero: i + 1 })));
+    await sortearTimesRpc(j.id, atribuicoes);
+    await refresh();
+    toast(`Times sorteados: ${times.length} time${times.length > 1 ? "s" : ""} de até 6.`);
+  },
+  async copyTeams(el) {
+    const j = jogo(el.dataset.id);
+    await navigator.clipboard.writeText(teamsWhatsText(j));
+    toast("Times copiados. É só colar no WhatsApp.");
   },
   async removePart(el) {
     const p = byId(D().participacoes, el.dataset.id);
@@ -1016,6 +1276,14 @@ document.addEventListener("change", async (e) => {
   if (el.dataset.change === "selMensal") { state.selMensal = el.value; renderPublic(); }
   if (el.dataset.filter) { state.filters[el.dataset.filter] = el.value; renderAdmin(); }
   if (el.dataset.change === "obligation") { state.edit.obligation = el.value; renderAdmin(); }
+  if (el.dataset.change === "tipoPunicao") {
+    const form = el.closest("form");
+    const manual = el.value === "manual";
+    form.querySelector("[name=jogador_id]").disabled = manual;
+    const nome = form.querySelector("[name=nome_manual]");
+    nome.disabled = !manual;
+    if (manual) nome.focus();
+  }
   if (el.hasAttribute("data-backup-file") && el.files[0]) {
     try {
       const parsed = JSON.parse(await el.files[0].text());
@@ -1057,17 +1325,28 @@ async function boot() {
     if (state.route === "admin") {
       state.session = await currentSession();
       if (!state.session) { app.innerHTML = loginHtml(); return; }
-      state.adminOk = await isAdmin(state.session.user.id);
-      if (!state.adminOk) {
-        app.innerHTML = loginHtml("Este usuário não é administrador. Veja o passo 4 do README.");
+      const perfil = await getPapel(state.session.user.id);
+      if (!perfil) {
+        app.innerHTML = loginHtml("Este usuário não tem perfil de acesso. Peça ao administrador para vincular o perfil (veja o README).");
         await logout(); state.session = null; return;
       }
+      state.papel = perfil.papel; state.nomeUsuario = perfil.nome;
+      state.tab = state.papel === "admin" ? "painel" : "jogos";
       await refresh();
-      supabase.channel("admin-realtime")
-        .on("postgres_changes", { event: "*", schema: "public" }, () => {
+      const canal = supabase.channel("admin-realtime");
+      if (state.papel === "admin") {
+        canal.on("postgres_changes", { event: "*", schema: "public" }, () => {
           const tag = document.activeElement?.tagName;
           if (!["INPUT", "TEXTAREA", "SELECT"].includes(tag)) refresh().catch(() => {});
-        }).subscribe();
+        });
+      } else {
+        for (const table of ["jogos", "participacoes"])
+          canal.on("postgres_changes", { event: "*", schema: "public", table }, () => {
+            const tag = document.activeElement?.tagName;
+            if (!["INPUT", "TEXTAREA", "SELECT"].includes(tag)) refresh().catch(() => {});
+          });
+      }
+      canal.subscribe();
     } else {
       await refresh();
       setInterval(async () => {

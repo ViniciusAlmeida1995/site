@@ -132,3 +132,113 @@ export function nextPeriodSuggestion(ultimoEncerramento, hoje = todaySP()) {
     vencimento: `${ano}-${mm}-05`,
   };
 }
+
+// Sorteio de times: embaralha (Fisher-Yates) e divide em times do tamanho
+// pedido (padrão 6). Quem sobra forma o próximo time incompleto; ninguém
+// confirmado fica fora. Com menos de 2 pessoas, devolve null (não sorteia).
+// randomInt(n) deve devolver inteiro de 0 a n-1; o padrão usa
+// crypto.getRandomValues quando disponível.
+export function sortearTimes(lista, tamanho = 6, randomInt) {
+  const itens = [...(lista || [])];
+  if (itens.length < 2) return null;
+  const rand = randomInt || ((n) => {
+    if (globalThis.crypto?.getRandomValues) {
+      const a = new Uint32Array(1);
+      const limite = Math.floor(0x100000000 / n) * n;
+      do { globalThis.crypto.getRandomValues(a); } while (a[0] >= limite);
+      return a[0] % n;
+    }
+    return Math.floor(Math.random() * n);
+  });
+  for (let i = itens.length - 1; i > 0; i--) {
+    const k = rand(i + 1);
+    [itens[i], itens[k]] = [itens[k], itens[i]];
+  }
+  const times = [];
+  for (let i = 0; i < itens.length; i += tamanho)
+    times.push(itens.slice(i, i + tamanho));
+  return times;
+}
+
+// Perfis de usuário: admin (acesso total), sorteio (só sortear times) e
+// confirmacao (só confirmar/desconfirmar jogadores por jogo). O login usa
+// nomes curtos que o sistema traduz para e-mails internos do Supabase Auth;
+// digitar o e-mail completo também funciona.
+export const EMAILS_POR_USUARIO = {
+  administrador: "administrador@fut-arena-corinthinha.local",
+  sorteio: "sorteio@fut-arena-corinthinha.local",
+  confirmacao: "confirmacao@fut-arena-corinthinha.local",
+};
+export function emailDoUsuario(usuario) {
+  const u = norm(usuario);
+  return EMAILS_POR_USUARIO[u] || String(usuario ?? "").trim();
+}
+export const PAPEL_LABEL = {
+  admin: "Administrador",
+  sorteio: "Sorteio de times",
+  confirmacao: "Confirmação de jogadores",
+};
+export const papelValido = (papel) =>
+  Object.prototype.hasOwnProperty.call(PAPEL_LABEL, papel);
+export const podeSortear = (papel) => papel === "admin" || papel === "sorteio";
+export const podeConfirmar = (papel) => papel === "admin" || papel === "confirmacao";
+
+// Cobrança semiautomática no WhatsApp: monta o link wa.me com a mensagem
+// pronta. Nada é enviado sozinho; o administrador toca em enviar no WhatsApp.
+// Normaliza telefone brasileiro: só dígitos, com 55 na frente sem duplicar.
+// Devolve null se não parecer um telefone válido (10 ou 11 dígitos com DDD).
+export function normalizePhoneBR(telefone) {
+  let d = String(telefone ?? "").replace(/\D/g, "");
+  if (d.startsWith("0055")) d = d.slice(2);
+  if ((d.length === 12 || d.length === 13) && d.startsWith("55")) return d;
+  if (d.length === 10 || d.length === 11) return `55${d}`;
+  return null;
+}
+
+// Mensagem de cobrança educada, em português. tipo: "mensal" ou "avulso".
+export function mensagemCobranca({ nome, tipo, rotulo, restanteCentavos,
+  vencimento, diasAtraso, pixChave, pixBeneficiario, telefoneComprovante,
+  nomeGrupo }) {
+  const grupo = nomeGrupo || "FUT ARENA CORINTHINHA - 21h";
+  const valor = fmtBRL(restanteCentavos);
+  const linhas = [`Olá, ${nome}! Tudo bem?`];
+  if (tipo === "avulso") {
+    linhas.push(`Passando para lembrar do valor de ${valor} do ${String(rotulo || "jogo").toLowerCase()} do ${grupo}, que ainda está em aberto.`);
+  } else if (diasAtraso > 0) {
+    linhas.push(`Sua mensalidade do ${grupo} (${rotulo || "mensal"}) de ${valor} venceu em ${fmtDate(vencimento)} e está em aberto há ${diasAtraso} ${diasAtraso === 1 ? "dia" : "dias"}.`);
+  } else {
+    linhas.push(`Passando para lembrar da sua mensalidade do ${grupo} (${rotulo || "mensal"}) de ${valor}, com vencimento em ${fmtDate(vencimento)}, que ainda está em aberto.`);
+  }
+  if (pixChave)
+    linhas.push(`Chave Pix: ${pixChave}${pixBeneficiario ? ` (${pixBeneficiario})` : ""}.`);
+  linhas.push(telefoneComprovante
+    ? `Após pagar, envie o comprovante para o número ${telefoneComprovante} para atualizarmos o controle. Obrigado!`
+    : "Após pagar, envie o comprovante para atualizarmos o controle. Obrigado!");
+  return linhas.join("\n");
+}
+
+// Link wa.me pronto, ou null se o telefone não for válido.
+export function linkCobrancaWhatsApp(dados) {
+  const fone = normalizePhoneBR(dados?.telefone);
+  if (!fone) return null;
+  return `https://wa.me/${fone}?text=${encodeURIComponent(mensagemCobranca(dados))}`;
+}
+
+// Punições: jogador cadastrado (jogador_id) OU nome manual (nome_manual,
+// pessoa sem cadastro, ex.: quem não é mais bem-vindo no grupo). A punição
+// manual não é jogador: não entra em cobrança, mensal, sorteio nem
+// confirmação. Na visão pública, punido aparece com valores ZERADOS e o
+// motivo logo após as colunas de valores (só exibição; o caixa não muda).
+export const punicaoVigente = (p, hoje = todaySP()) =>
+  !!p && p.inicio <= hoje && hoje <= p.encerramento;
+export function punicaoAtivaDoJogador(punicoes, jogadorId, hoje = todaySP()) {
+  if (!jogadorId) return null;
+  return (punicoes || []).find((p) => p.jogador_id === jogadorId && punicaoVigente(p, hoje)) || null;
+}
+export const nomeDaPunicao = (p, nomeJogador) =>
+  (p?.nome_manual || "").trim() || nomeJogador || "—";
+// Valores para exibição pública: punido vigente -> tudo R$ 0,00.
+export function valoresPublicos(obrigacao, punicao) {
+  if (!punicao) return { devido: obrigacao.devido, pago: obrigacao.pago, restante: obrigacao.restante };
+  return { devido: 0, pago: 0, restante: 0 };
+}

@@ -4,11 +4,14 @@ Sistema web com duas visões:
 
 - **Pública** (`/`): sem login, só leitura. Campo de futsal que se preenche em
   verde (valor coberto) e vermelho (valor que falta), controle de mensalistas
-  e avulsos, painel financeiro, Pix e regras do grupo. Atualiza sozinha a
+  e avulsos, times sorteados do jogo, painel financeiro, Pix e regras do grupo. Atualiza sozinha a
   cada 15 segundos quando o administrador altera algo.
-- **Administrativa** (`/admin`): login obrigatório. Jogadores, mensais, jogos,
-  pagamentos, caixa, punições, inadimplentes, configurações, histórico e
-  cópia de segurança.
+- **Administrativa** (`/admin`): login obrigatório, com três perfis:
+  **administrador** (acesso total: jogadores, mensais, jogos, pagamentos,
+  caixa, punições, inadimplentes, configurações, histórico e cópia de
+  segurança), **sorteio** (só ver os jogos/confirmados e sortear os times)
+  e **confirmação** (só confirmar/desconfirmar jogadores por jogo). O
+  resultado do sorteio continua público, sem login.
 
 O banco de dados é o **Supabase** (gratuito para este uso): os dados ficam
 guardados lá, aparecem em qualquer aparelho e a senha nunca fica no código —
@@ -52,8 +55,8 @@ com `/admin` no fim.
 4. Copie o **UID** do usuário criado e rode no SQL Editor, trocando o UID:
 
 ```sql
-insert into public.administradores (id, nome)
-values ('COLE-O-UID-AQUI', 'Administrador');
+insert into public.administradores (id, nome, papel)
+values ('COLE-O-UID-AQUI', 'Administrador', 'admin');
 ```
 
 5. Abra `seu-endereco/admin`, entre com usuário `administrador` e a senha.
@@ -81,7 +84,12 @@ Sem o passo 4, ninguém consegue gravar nada — nem com login válido.
 3. **Jogos**: por jogo só confirmações e avulsos (R$ 12,00) — não há campo
    de aluguel no jogo. Novo jogo avulso já sugere 7 dias depois do último,
    copia o valor do avulso e traz os mensalistas do período aguardando
-   confirmação. Adicione os avulsos já cadastrados.
+   confirmação. Adicione os avulsos já cadastrados. Com os jogadores
+   confirmados, toque em **Sortear times** no detalhe do jogo: ele monta
+   times de 6 (Time 1, Time 2...) só entre os confirmados; quem sobrar
+   forma o próximo time, aguardando completar. Dá para refazer o sorteio
+   e copiar os times prontos para o WhatsApp. Os times aparecem também
+   na visão pública. Quem for desconfirmado sai do time.
 4. **Pagamentos**: registre Pix (entra no caixa na hora) ou dinheiro físico
    (só entra depois de confirmar a entrega). Aceita pagamento parcial.
 5. **Paguei a quadra**: no período (Gestão dos Mensais ou Painel), registra
@@ -90,7 +98,14 @@ Sem o passo 4, ninguém consegue gravar nada — nem com login válido.
    separadas: o campo pode estar 100% verde antes de você pagar o dono.
 6. **Caixa**: saldo, entradas e saídas manuais, totais por modalidade.
 7. **Punições e inadimplentes**: punição com motivo e período bloqueia a
-   confirmação (liberação só expressa, registrada). Mensal vencido sem
+   confirmação (liberação só expressa, registrada). O punido pode ser um
+   jogador cadastrado ou um **nome manual, sem cadastro** (ex.: pessoa que
+   não é mais bem-vinda no grupo): em Punições, escolha "Nome manual (sem
+   cadastro)", digite o nome, o motivo e o período. Nome manual não entra
+   em cobrança, mensal, sorteio nem confirmação. Na visão pública, quem
+   está punido aparece com os valores **zerados** e o **motivo da punição**
+   logo após as colunas de valores, além da seção "Punidos" (o admin segue
+   vendo os valores reais e o caixa não muda). Mensal vencido sem
    pagamento vira inadimplente automaticamente, com dias de atraso.
 
 ## Regras das contas (sem contar nada duas vezes)
@@ -127,10 +142,15 @@ Sem o passo 4, ninguém consegue gravar nada — nem com login válido.
 
 ```
 node tests/finance.test.mjs
+node tests/sorteio.test.mjs
+node tests/perfis.test.mjs
+node tests/whatsapp.test.mjs
+node tests/punicoes.test.mjs
 ```
 
 Confere o campo do aluguel mensal, caixa, inadimplência, quartas-feiras do
-período, sugestão do próximo mensal e leitura de valores. O sistema é entregue **sem jogadores, pagamentos ou dados de teste**:
+período, sugestão do próximo mensal, leitura de valores e a divisão do
+sorteio em times de 6 (12 = 2 times, 18 = 3, 14 = 6+6+2). O sistema é entregue **sem jogadores, pagamentos ou dados de teste**:
 só com os valores padrão, o Pix e as regras que você passou.
 
 ## Atualização: aluguel mensal + jogos das quartas
@@ -160,3 +180,143 @@ Para quem já tinha o sistema no ar com aluguel por jogo:
    **planejados**: quando cada mês chegar, confira os mensalistas e o
    aluguel daquele período na Gestão dos Mensais e mude a situação para
    aberto. Quem entrar ou sair depois você ajusta período a período.
+
+## Atualização: sorteio de times
+
+Para quem já tinha o sistema no ar:
+
+1. No Supabase, rode `supabase/migracao-sorteio-times.sql` no SQL Editor
+   (cria a coluna do time em cada participação e atualiza a visão pública).
+2. Suba os arquivos novos do site por cima dos antigos no GitHub
+   (o `js/config.js` já preenchido não precisa ser trocado).
+3. Na área administrativa, abra **Jogos**, confirme os jogadores do jogo
+   e toque em **Sortear times**. Os times de 6 aparecem no admin e na
+   visão pública, com botão para copiar e colar no WhatsApp.
+
+## Perfis de usuário
+
+Além do administrador (acesso total), dá para criar dois logins limitados.
+A proteção é no banco (políticas de acesso + funções RPC com checagem de
+papel), não só escondendo botões: mesmo chamando a API direto, o perfil
+limitado não lê pagamentos/caixa nem grava fora do que pode.
+
+| Login na tela | O que pode fazer |
+|---|---|
+| `administrador` | Tudo: financeiro, cadastro, configurações, sorteio e confirmação |
+| `sorteio` | Ver os jogos e os confirmados, sortear/refazer os times e copiar para o WhatsApp |
+| `confirmacao` | Ver os jogos e confirmar/desconfirmar jogadores de cada jogo |
+
+O resultado do sorteio continua **público**: aparece na visão pública, sem
+login, para todo o grupo.
+
+### Criar os usuários de sorteio e confirmação pela tela (recomendado)
+
+Depois de publicar a função uma única vez (passo abaixo), o administrador
+cria, redefine a senha e revoga os usuários de sorteio e confirmação direto
+em **Configurações → Usuários de acesso**, sem abrir o Supabase.
+
+**Passo único: publicar a função `gerenciar-usuarios`**
+
+1. No Supabase, abra **Edge Functions** no menu da esquerda.
+2. Clique em **Deploy a new function** e escolha a opção de escrever/colar
+   o código no editor do painel.
+3. Nome da função: `gerenciar-usuarios`.
+4. Apague o código de exemplo, cole todo o conteúdo de
+   `supabase/functions/gerenciar-usuarios/index.ts` e clique em **Deploy**.
+
+Pronto. A função roda no servidor do Supabase e é a única que usa a chave
+`service_role` (injetada pela plataforma); essa chave nunca vai para o site
+nem para o GitHub. A função só aceita chamadas de quem estiver logado como
+administrador e nunca cria, altera ou apaga um administrador.
+
+Alternativa pela linha de comando, com o Supabase CLI instalado e logado:
+
+```
+supabase functions deploy gerenciar-usuarios --project-ref SEU-PROJECT-REF
+```
+
+### Criar os usuários manualmente pelo painel (alternativa)
+
+1. No Supabase, abra **Authentication → Users → Add user → Create new user**
+   e crie os dois usuários, marcando **Auto Confirm User** e com senhas
+   definidas por você:
+   - E-mail: `sorteio@fut-arena-corinthinha.local`
+   - E-mail: `confirmacao@fut-arena-corinthinha.local`
+2. Rode no **SQL Editor** para vincular o papel de cada um:
+
+```sql
+insert into public.administradores (id, nome, papel)
+select id, 'Sorteio', 'sorteio' from auth.users
+where email = 'sorteio@fut-arena-corinthinha.local'
+on conflict (id) do update set papel = 'sorteio';
+
+insert into public.administradores (id, nome, papel)
+select id, 'Confirmação', 'confirmacao' from auth.users
+where email = 'confirmacao@fut-arena-corinthinha.local'
+on conflict (id) do update set papel = 'confirmacao';
+```
+
+3. Cada pessoa entra em `seu-endereco/admin` com o login curto (`sorteio`
+   ou `confirmacao`) e a senha dela. Digitar o e-mail completo também
+   funciona. Login válido sem papel vinculado é recusado pelo site.
+
+Para tirar o acesso de alguém, apague o usuário em **Authentication →
+Users** ou apague o registro dele em `public.administradores`.
+
+## Atualização: perfis de usuário
+
+Para quem já tinha o sistema no ar, nesta ordem:
+
+1. No Supabase, rode `supabase/migracao-perfis-usuarios.sql` no SQL Editor
+   (cria a coluna de papel — o administrador atual continua `admin` —,
+   as políticas de acesso e as funções de sorteio/confirmação).
+2. Suba os arquivos novos do site por cima dos antigos no GitHub
+   (o `js/config.js` já preenchido não precisa ser trocado) e aguarde o
+   site republicar.
+3. Crie os usuários `sorteio` e `confirmacao` e vincule os papéis,
+   como na seção **Perfis de usuário** acima.
+
+## Atualização: usuários pela tela do administrador
+
+Para quem já tinha os perfis no ar, nesta ordem:
+
+1. Publique a função `gerenciar-usuarios` uma única vez, como na seção
+   **Perfis de usuário** acima (Edge Functions → Deploy a new function,
+   colando `supabase/functions/gerenciar-usuarios/index.ts`).
+2. Suba os arquivos novos do site por cima dos antigos no GitHub
+   (o `js/config.js` já preenchido não precisa ser trocado) e aguarde o
+   site republicar.
+3. Entre como administrador e use **Configurações → Usuários de acesso**
+   para criar os usuários de sorteio e confirmação, redefinir senhas e
+   revogar acessos. Não precisa de migração nova no banco.
+
+## Atualização completa (sorteio + perfis + usuários pela tela + cobrança no WhatsApp)
+
+Pacote único para quem está na versão do aluguel mensal e ainda não aplicou
+o sorteio de times, os perfis de usuário nem a criação de usuários pela
+tela. Ordem única de aplicação:
+
+1. No Supabase, **SQL Editor → New query**, rode
+   `supabase/migracao-completa.sql` inteiro (junta sorteio + perfis, na
+   ordem certa; pode rodar mais de uma vez). Não precisa rodar as
+   migrações individuais.
+2. Publique uma vez a Edge Function `gerenciar-usuarios`
+   (**Edge Functions → Deploy a new function**, colando
+   `supabase/functions/gerenciar-usuarios/index.ts`). É ela que permite
+   criar os usuários de sorteio/confirmação pela tela do administrador.
+3. Suba os arquivos do pacote por cima no GitHub
+   (**Add file → Upload files**), **sem trocar o `js/config.js`** já
+   preenchido, e aguarde o Pages republicar.
+4. Entre como administrador em **Configurações → Usuários de acesso** e
+   crie os usuários de **sorteio** e **confirmação** com as senhas.
+5. Cadastre o **telefone** de cada jogador na ficha dele
+   (aba **Jogadores → Editar**): é ele que o botão **Cobrar no WhatsApp**
+   usa para abrir a conversa com a mensagem pronta. Sem telefone, o botão
+   aparece desabilitado com o aviso.
+
+A cobrança no WhatsApp é semiautomática e gratuita: ao lado de cada
+jogador com valor em aberto (inadimplentes, cobranças do mensal e avulsos
+pendentes no jogo), o botão abre o `wa.me` do jogador com a mensagem já
+escrita (valor restante, vencimento, dias de atraso, chave Pix e pedido
+de comprovante). Nada é enviado sozinho: o administrador confere e toca
+em enviar. Só o perfil administrador vê o botão.

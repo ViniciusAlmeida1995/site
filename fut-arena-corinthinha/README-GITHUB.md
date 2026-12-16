@@ -56,13 +56,35 @@ pagamentos nem o caixa.
 - Backup: use o botão de cópia de segurança na área administrativa e também
   os backups do Supabase (Database > Backups).
 
-## Atualizar o site (ex.: aluguel mensal)
+## Atualizar o site (ex.: aluguel mensal, sorteio de times, perfis de usuário)
 
 1. Se a atualização tiver arquivo de migração em `supabase/`
-   (ex.: `migracao-aluguel-mensal.sql`), rode ele primeiro no SQL Editor
+   (ex.: `migracao-aluguel-mensal.sql`, `migracao-sorteio-times.sql`,
+   `migracao-perfis-usuarios.sql`), rode ele primeiro no SQL Editor
    do Supabase.
 2. Suba os arquivos alterados por cima dos antigos no GitHub
    (**Add file > Upload files**). Não precisa trocar o `js/config.js`
    já preenchido.
 3. Aguarde 1 ou 2 minutos e recarregue o site. Os dados ficam no Supabase,
    então atualizar o site não apaga jogadores, pagamentos nem o caixa.
+
+Na atualização de **perfis de usuário**, depois da migração e de subir os
+arquivos, crie no Supabase (**Authentication → Users**) os usuários
+`sorteio@fut-arena-corinthinha.local` e
+`confirmacao@fut-arena-corinthinha.local` e vincule os papéis com os
+comandos da seção "Perfis de usuário" do `README.md`. Eles entram no
+`/admin` com os logins curtos `sorteio` e `confirmacao`.
+
+## Pacote de atualização completa (sorteio + perfis + usuários + WhatsApp)
+
+1. Rode `supabase/migracao-completa.sql` no SQL Editor do Supabase
+   (um arquivo só, no lugar das migrações individuais).
+2. Publique uma vez a Edge Function `gerenciar-usuarios`
+   (Edge Functions → Deploy a new function, colando
+   `supabase/functions/gerenciar-usuarios/index.ts`).
+3. Suba os arquivos do pacote por cima no GitHub, sem trocar o
+   `js/config.js`, e aguarde o Pages republicar.
+4. Crie os usuários de sorteio e confirmação pela tela
+   (Configurações → Usuários de acesso).
+5. Cadastre os telefones dos jogadores para o botão
+   **Cobrar no WhatsApp** funcionar.
