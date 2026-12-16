@@ -357,7 +357,7 @@ function renderPublic() {
 
 const TABS = [["painel", "Painel"], ["jogadores", "Jogadores"], ["mensais", "Gestão dos Mensais"],
   ["jogos", "Jogos"], ["pagamentos", "Pagamentos"], ["caixa", "Caixa"],
-  ["punicoes", "Punições e inadimplentes"], ["config", "Configurações"], ["historico", "Histórico"]];
+  ["punicoes", "Punições e inadimplentes"], ["usuarios", "Usuários"], ["config", "Configurações"], ["historico", "Histórico"]];
 
 function loginHtml(msg = "") {
   return `<header class="top"><div class="wrap"><h1>FUT ARENA CORINTHINHA - 21h</h1>
@@ -783,7 +783,7 @@ async function carregarUsuarios() {
   } catch (err) {
     state.usuarios = null; state.usuariosErro = err.message;
   }
-  if (state.tab === "config" && state.papel === "admin") renderAdmin();
+  if (state.tab === "usuarios" && state.papel === "admin") renderAdmin();
 }
 
 function usuariosHtml() {
@@ -818,6 +818,13 @@ function usuariosHtml() {
   <p class="muted small">Um usuário por perfil: o login é "sorteio" ou "confirmacao". Se já existir, use Redefinir senha na lista acima.</p></form>`;
 }
 
+function usuariosPageHtml() {
+  return `<section class="card"><h2>Usuários de acesso</h2>
+    <p class="muted">Crie aqui os acessos de <strong>sorteio</strong> e de <strong>confirmação</strong>, sem abrir o Supabase. Eles entram no mesmo endereço do admin, com o login curto do perfil e a senha que você definir. O resultado do sorteio continua público, sem login.</p>
+    ${usuariosHtml()}
+  </section>`;
+}
+
 function configHtml() {
   const c = cfg();
   return `<section class="card"><h2>Configurações</h2>
@@ -845,10 +852,6 @@ function configHtml() {
       ${field("Repita a nova senha", `<input name="repete" type="password" minlength="8" required autocomplete="new-password">`)}
     </div><button type="submit">Alterar senha</button></form></section>
 
-  <section class="card"><h2>Usuários de acesso</h2>
-    <p class="muted">Crie aqui os acessos de <strong>sorteio</strong> e de <strong>confirmação</strong>, sem abrir o Supabase. Eles entram no mesmo endereço do admin, com o login curto do perfil e a senha que você definir. O resultado do sorteio continua público, sem login.</p>
-    ${usuariosHtml()}
-  </section>
   <section class="card"><h2>Cópia de segurança</h2>
     <p class="muted">Baixe um arquivo com todos os dados. Para restaurar, envie o arquivo: os registros são gravados por cima dos atuais com o mesmo identificador.</p>
     <div class="row"><button type="button" data-action="exportBackup">Baixar cópia (JSON)</button>
@@ -923,7 +926,7 @@ function renderAdmin() {
   if (state.papel !== "admin") { renderLimited(); return; }
   const body = { painel: dashboardHtml, jogadores: playersHtml, mensais: mensaisHtml,
     jogos: gamesHtml, pagamentos: paymentsHtml, caixa: cashHtml,
-    punicoes: punishmentsHtml, config: configHtml, historico: historyHtml }[state.tab]();
+    punicoes: punishmentsHtml, usuarios: usuariosPageHtml, config: configHtml, historico: historyHtml }[state.tab]();
   app.innerHTML = `<header class="top"><div class="wrap topbar">
     <div><h1>${esc(cfg().nome_grupo || "FUT ARENA CORINTHINHA - 21h")}</h1><p>Área administrativa</p></div>
     <div class="row"><a class="btn" href="../">Visão pública</a>
