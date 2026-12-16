@@ -3,7 +3,8 @@ import {
   addDays, wednesdaysBetween, nextPeriodSuggestion, escapeHtml as esc, norm, paymentReceived, obligationSummary,
   coverage, cashBalance, sortearTimes, PAPEL_LABEL, podeSortear, podeConfirmar,
   linkCobrancaWhatsApp, punicaoVigente, punicaoAtivaDoJogador,
-  nomeDaPunicao, valoresPublicos,
+  nomeDaPunicao, valoresPublicos, jogadorDuplicado, ehMensalistaAtivo,
+  naoRenovou, mensalistasParaNovoPeriodo, filtrarJogadores,
 } from "./utils.js";
 import {
   configured, supabase, loadPublic, loadByRole, currentSession, login, logout,
@@ -417,6 +418,8 @@ function playerFormHtml(p = {}) {
       ${["ativo", "suspenso", "inativo"].map((s) =>
         `<option value="${s}" ${p.situacao_cadastro === s ? "selected" : ""}>${STATUS_LABEL[s]}</option>`).join("")}</select>`)}
     ${field("Observações administrativas", `<input name="observacoes" value="${esc(p.observacoes || "")}">`)}
+    <label class="check"><input type="checkbox" name="mensalista_ativo" ${p.mensalista_ativo !== false ? "checked" : ""}>
+      Mensalista ativo (renova nos próximos períodos; desmarque se ele não renovar — continua podendo jogar como avulso)</label>
   </div><div class="row"><button class="primary" type="submit">${p.id ? "Salvar jogador" : "Cadastrar jogador"}</button>
   ${p.id ? `<button type="button" data-action="cancelEdit" data-kind="player">Cancelar</button>` : ""}</div></form>`;
 }
@@ -449,25 +452,48 @@ function playerHistoryHtml(p) {
 }
 
 function playersHtml() {
-  const q = norm(state.search);
-  const list = [...D().jogadores]
-    .filter((p) => !q || norm(`${p.nome} ${p.apelido}`).includes(q))
+  const status = state.filters.playerStatus || "todos";
+  const tipo = state.filters.playerTipo || "todos";
+  const list = filtrarJogadores(D().jogadores,
+    { busca: state.search, status, tipo }, playerStatus)
     .sort((a, b) => a.nome.localeCompare(b.nome));
   const editing = state.edit.player ? player(state.edit.player) : null;
   const detail = state.detailPlayer ? player(state.detailPlayer) : null;
+  const sel = (v, atual) => v === atual ? "selected" : "";
   return `${detail ? playerHistoryHtml(detail) : ""}
   <section class="card"><h2>${editing ? "Editar jogador" : "Novo jogador"}</h2>
-    <p class="muted small">Pesquise antes na lista abaixo para não criar cadastro duplicado. O histórico é mantido mesmo se o jogador ficar inativo.</p>
+    <p class="muted small">Pesquise antes na lista abaixo para não criar cadastro duplicado. Se a pessoa já existe e não renovou, reative o cadastro dela em vez de criar outro. O histórico é mantido mesmo se o jogador ficar inativo.</p>
     ${playerFormHtml(editing || {})}</section>
-  <section class="card"><h2>Jogadores (${list.length})</h2>
+  <section class="card"><h2>Jogadores (${list.length} de ${D().jogadores.length})</h2>
+    <div class="grid c2">
     ${field("Pesquisar", `<input data-search value="${esc(state.search)}" placeholder="Nome ou apelido">`)}
+    ${field("Status", `<select data-filter="playerStatus">
+      <option value="todos" ${sel("todos", status)}>Todos</option>
+      <option value="ativo" ${sel("ativo", status)}>Ativo</option>
+      <option value="inativo" ${sel("inativo", status)}>Inativo</option>
+      <option value="nao_renovou" ${sel("nao_renovou", status)}>Não renovou (mensalista inativo)</option>
+      <option value="punido" ${sel("punido", status)}>Punido</option>
+      <option value="inadimplente" ${sel("inadimplente", status)}>Inadimplente</option>
+    </select>`)}
+    ${field("Tipo", `<select data-filter="playerTipo">
+      <option value="todos" ${sel("todos", tipo)}>Todos</option>
+      <option value="mensalista" ${sel("mensalista", tipo)}>Mensalista</option>
+      <option value="avulso" ${sel("avulso", tipo)}>Avulso</option>
+    </select>`)}
+    </div>
+    <div class="row"><span class="muted small">${list.length} resultado(s)</span>
+      <button type="button" class="small" data-action="clearPlayerFilters">Limpar filtros</button></div>
     <div class="tablewrap"><table><thead><tr><th>Nome</th><th>Modalidade</th><th>Status</th><th>Telefone</th><th>Ações</th></tr></thead><tbody>
     ${list.map((p) => `<tr><td><strong>${esc(p.nome)}</strong>${p.apelido ? ` <span class="muted">(${esc(p.apelido)})</span>` : ""}</td>
-      <td>${p.modalidade === "mensalista" ? "Mensalista" : "Avulso"}</td><td>${badge(playerStatus(p))}</td>
+      <td>${p.modalidade === "mensalista" ? (naoRenovou(p) ? "Mensalista (não renovou)" : "Mensalista") : "Avulso"}</td><td>${badge(playerStatus(p))}</td>
       <td>${esc(p.telefone || "—")}</td>
       <td><div class="row"><button type="button" class="small" data-action="detailPlayer" data-id="${p.id}">Ficha</button>
-      <button type="button" class="small" data-action="edit" data-kind="player" data-id="${p.id}">Editar</button></div></td></tr>`).join("")
-      || `<tr><td colspan="5" class="muted">Nenhum jogador encontrado.</td></tr>`}
+      <button type="button" class="small" data-action="edit" data-kind="player" data-id="${p.id}">Editar</button>
+      ${p.modalidade === "mensalista" ? (naoRenovou(p)
+        ? `<button type="button" class="small primary" data-action="reativarMensalista" data-id="${p.id}">Reativar mensalista</button>`
+        : `<button type="button" class="small" data-action="naoRenovar" data-id="${p.id}">Não renovar</button>`) : ""}
+      </div></td></tr>`).join("")
+      || `<tr><td colspan="5" class="muted">Nenhum jogador encontrado com esses filtros.</td></tr>`}
     </tbody></table></div></section>`;
 }
 
@@ -475,7 +501,7 @@ function mensalFormHtml(m = {}) {
   // Novo mensal já vem sugerido como o mês seguinte ao último período
   // (dia 1 ao último dia, vencimento dia 5), tudo editável.
   const sug = m.id ? {} : nextPeriodSuggestion(sortedMensais()[0]?.encerramento);
-  const mensalistas = D().jogadores.filter((p) => p.modalidade === "mensalista" && p.situacao_cadastro === "ativo");
+  const mensalistas = mensalistasParaNovoPeriodo(D().jogadores);
   const vinculados = m.id ? D().mensalistas.filter((x) => x.mensal_id === m.id).map((x) => x.jogador_id) : [];
   return `<form data-form="mensal" data-id="${m.id || ""}">
   ${m.id ? "" : `<p class="muted small">O início e o encerramento definem o período: a cobrança nova só nasce aqui, ao criar o período e selecionar os mensalistas, e os jogos das quartas-feiras são gerados só dentro dessas datas. O vencimento é o que define a inadimplência. As datas já vêm sugeridas como o mês seguinte ao último período, mas você pode mudar.</p>`}
@@ -492,7 +518,7 @@ function mensalFormHtml(m = {}) {
   ${m.id ? "" : `<label class="check" style="margin-top:12px"><input type="checkbox" name="criar_quartas" checked>
     Criar os jogos das quartas-feiras do período (às ${esc(cfg().horario_jogo || "21:00")}, sem duplicar datas já existentes)</label>
   <h3>Quem continua neste período?</h3>
-    <p class="muted small">Os selecionados recebem a cobrança do período. Quem não for selecionado não é cobrado.</p>
+    <p class="muted small">Os selecionados recebem a cobrança do período. Quem não for selecionado não é cobrado. Quem não renovou não aparece aqui; reative o mensalista na aba Jogadores para ele voltar.</p>
     <div class="grid c2">${mensalistas.map((p) =>
       `<label class="check"><input type="checkbox" name="jogador" value="${p.id}" checked> ${esc(p.nome)}</label>`).join("")
       || `<p class="muted">Nenhum mensalista cadastrado.</p>`}</div>`}
@@ -504,7 +530,7 @@ function mensaisHtml() {
   const editing = state.edit.mensal ? mensal(state.edit.mensal) : null;
   const m = selMensal();
   const obs = m ? D().mensalistas.filter((x) => x.mensal_id === m.id).map(mensalObligation) : [];
-  const fora = m ? D().jogadores.filter((p) => p.modalidade === "mensalista"
+  const fora = m ? D().jogadores.filter((p) => ehMensalistaAtivo(p)
     && !D().mensalistas.some((x) => x.mensal_id === m.id && x.jogador_id === p.id)) : [];
   return `<section class="card"><h2>${editing ? "Editar mensal" : "Novo mensal"}</h2>${mensalFormHtml(editing || {})}</section>
   <section class="card"><h2>Períodos</h2>
@@ -528,7 +554,9 @@ function mensaisHtml() {
     ${obs.map((o) => `<tr><td>${esc(playerName(o.jogador_id))}</td><td>${fmtBRL(o.devido)}</td><td>${fmtBRL(o.pago)}</td>
       <td>${fmtBRL(o.restante)}</td><td>${badge(activePunishment(o.jogador_id) ? "punido" : o.situacao)}
       ${o.diasAtraso ? `<span class="small neg">${o.diasAtraso} dias</span>` : ""}</td>
-      <td><div class="row"><button type="button" class="small" data-action="payObligation" data-kind="mensal" data-id="${o.id}">Registrar pagamento</button>${cobrarWhatsBtn(o)}</div></td></tr>`).join("")
+      <td><div class="row"><button type="button" class="small" data-action="payObligation" data-kind="mensal" data-id="${o.id}">Registrar pagamento</button>${cobrarWhatsBtn(o)}${naoRenovou(player(o.jogador_id))
+        ? `<button type="button" class="small primary" data-action="reativarMensalista" data-id="${o.jogador_id}">Reativar mensalista</button>`
+        : `<button type="button" class="small" data-action="naoRenovar" data-id="${o.jogador_id}">Não renovar</button>`}</div></td></tr>`).join("")
       || `<tr><td colspan="6" class="muted">Sem mensalistas vinculados.</td></tr>`}</tbody></table></div>
     ${fora.length ? `<form data-form="addMensalista" data-id="${m.id}"><h3>Adicionar mensalista ao período</h3>
       <div class="row">${field("Jogador", `<select name="jogador_id">${fora.map((p) =>
@@ -569,7 +597,7 @@ function gamesHtml() {
       <td><div class="row">
         <button type="button" class="small" data-action="toggleConfirm" data-id="${p.id}">${p.confirmado ? "Desconfirmar" : "Confirmar"}</button>
         ${o ? `<button type="button" class="small" data-action="payObligation" data-kind="avulso" data-id="${p.id}">Pagamento</button>${cobrarWhatsBtn(o)}` : ""}
-        <button type="button" class="small danger" data-action="removePart" data-id="${p.id}">Remover</button>
+        <button type="button" class="small danger" data-action="removePart" data-id="${p.id}">${o ? "Excluir avulso" : "Remover"}</button>
       </div></td></tr>`;
   };
   return `<section class="card"><h2>${editing ? "Editar jogo" : "Novo jogo"}</h2>${gameFormHtml(editing || {})}</section>
@@ -603,7 +631,7 @@ function gamesHtml() {
     ${fora.length ? `<form data-form="addPart" data-id="${j.id}"><h3>Adicionar jogador ao jogo</h3>
       <div class="grid c2">
       ${field("Jogador cadastrado", `<select name="jogador_id">${fora.map((p) =>
-        `<option value="${p.id}">${esc(p.nome)} (${p.modalidade})</option>`).join("")}</select>`)}
+        `<option value="${p.id}">${esc(p.nome)} (${p.modalidade === "mensalista" ? (naoRenovou(p) ? "não renovou — só avulso" : "mensalista") : "avulso"})</option>`).join("")}</select>`)}
       ${field("Tipo neste jogo", `<select name="tipo"><option value="avulso">Avulso (cobra ${fmtBRL(j.valor_avulso_centavos)})</option>
         <option value="mensalista">Mensalista (sem cobrança no jogo)</option></select>`)}
       </div>
@@ -971,13 +999,26 @@ const formHandlers = {
     toast("Bem-vindo!");
   },
   async player(fd, id) {
-    const nome = String(fd.get("nome")).trim();
-    const dup = D().jogadores.some((p) => p.id !== id && norm(p.nome) === norm(nome));
-    if (dup) throw new Error("Já existe um jogador com esse nome. Pesquise na lista para não duplicar.");
+    const nome = String(fd.get("nome")).trim().replace(/\s+/g, " ");
+    const dup = jogadorDuplicado(D().jogadores, nome, id);
+    if (dup) {
+      const dica = naoRenovou(dup) || dup.situacao_cadastro === "inativo"
+        ? ` Ele já existe e está ${naoRenovou(dup) ? "como mensalista que não renovou" : "inativo"}: reative o cadastro existente na lista (botão "Reativar mensalista") em vez de criar outro.`
+        : " Pesquise na lista e edite o cadastro existente em vez de criar outro.";
+      throw new Error(`Já existe um jogador chamado "${dup.nome}".${dica}`);
+    }
+    const modalidade = fd.get("modalidade");
     const row = { nome, apelido: fd.get("apelido").trim(), telefone: fd.get("telefone").trim(),
-      modalidade: fd.get("modalidade"), situacao_cadastro: fd.get("situacao_cadastro"),
+      modalidade, situacao_cadastro: fd.get("situacao_cadastro"),
+      mensalista_ativo: modalidade === "mensalista" ? fd.get("mensalista_ativo") === "on" : true,
       observacoes: fd.get("observacoes").trim() };
-    if (id) await updateRow("jogadores", id, row); else await insertRow("jogadores", row);
+    try {
+      if (id) await updateRow("jogadores", id, row); else await insertRow("jogadores", row);
+    } catch (err) {
+      if (/duplicate|unique|jogadores_nome_unico/i.test(err.message || ""))
+        throw new Error(`Já existe um jogador chamado "${nome}". Reative ou edite o cadastro existente em vez de criar outro.`);
+      throw err;
+    }
     state.edit.player = null; await refresh(); toast("Jogador salvo.");
   },
   async mensal(fd, id) {
@@ -1034,7 +1075,8 @@ const formHandlers = {
       const novo = await insertRow("jogos", row);
       const periodo = D().mensais.find((m) => m.situacao !== "encerrado"
         && m.inicio <= row.data && row.data <= m.encerramento) || currentMensal();
-      const membros = periodo ? D().mensalistas.filter((x) => x.mensal_id === periodo.id) : [];
+      const membros = periodo ? D().mensalistas.filter((x) => x.mensal_id === periodo.id
+        && ehMensalistaAtivo(player(x.jogador_id))) : [];
       if (membros.length) await insertRows("participacoes", membros.map((x) => ({
         jogo_id: novo.id, jogador_id: x.jogador_id, tipo: "mensalista",
         confirmado: false, valor_centavos: 0 })));
@@ -1044,6 +1086,8 @@ const formHandlers = {
   },
   async addPart(fd, jogoId) {
     const jogadorId = fd.get("jogador_id"), tipo = fd.get("tipo");
+    if (tipo === "mensalista" && !ehMensalistaAtivo(player(jogadorId)))
+      throw new Error(`${playerName(jogadorId)} não é mensalista ativo (não renovou ou é avulso). Adicione como avulso, ou reative o mensalista na aba Jogadores.`);
     const pun = activePunishment(jogadorId);
     const liberado = fd.get("liberacao") === "on";
     if (pun?.impedido && !liberado)
@@ -1145,6 +1189,30 @@ const clickHandlers = {
   edit: (el) => { state.edit[el.dataset.kind] = el.dataset.id; renderAdmin(); window.scrollTo(0, 0); },
   cancelEdit: (el) => { state.edit[el.dataset.kind] = null; renderAdmin(); },
   detailPlayer: (el) => { state.detailPlayer = el.dataset.id; renderAdmin(); window.scrollTo(0, 0); },
+  clearPlayerFilters() {
+    state.search = ""; state.filters.playerStatus = "todos"; state.filters.playerTipo = "todos";
+    renderAdmin();
+  },
+  async naoRenovar(el) {
+    const p = player(el.dataset.id);
+    const hoje = todaySP();
+    const futuras = D().participacoes.filter((x) => x.jogador_id === p.id
+      && x.tipo === "mensalista" && (jogo(x.jogo_id)?.data || "") >= hoje);
+    if (!confirm(`${p.nome} não vai renovar como mensalista?\n\nEle sai dos próximos mensais e das confirmações de mensalista dos jogos futuros (${futuras.length} jogo(s)), o histórico fica guardado e ele pode continuar jogando como avulso. Dá para reativar quando quiser.`)) return;
+    await updateRow("jogadores", p.id, { mensalista_ativo: false });
+    for (const part of futuras) await deleteRow("participacoes", part.id);
+    await refresh();
+    toast(`${p.nome} não renovou. Pode jogar como avulso e reativar quando quiser.`, async () => {
+      await updateRow("jogadores", p.id, { mensalista_ativo: true });
+      if (futuras.length) await insertRows("participacoes", futuras);
+    });
+  },
+  async reativarMensalista(el) {
+    const p = player(el.dataset.id);
+    await updateRow("jogadores", p.id, { modalidade: "mensalista", situacao_cadastro: "ativo", mensalista_ativo: true });
+    await refresh();
+    toast(`${p.nome} reativado como mensalista. Ele entra no próximo mensal; para o período atual, adicione na Gestão dos Mensais.`);
+  },
   closeDetail: () => { state.detailPlayer = null; renderAdmin(); },
   selGameAdmin: (el) => { state.selGame = el.dataset.id; renderAdmin(); },
   selMensalAdmin: (el) => { state.selMensal = el.dataset.id; renderAdmin(); },
@@ -1201,12 +1269,28 @@ const clickHandlers = {
   async removePart(el) {
     const p = byId(D().participacoes, el.dataset.id);
     const pays = paymentsOfParticipacao(p.id);
-    if (!confirm(`Remover ${playerName(p.jogador_id)} deste jogo${pays.length ? " e os pagamentos dele neste jogo" : ""}?`)) return;
+    const nome = playerName(p.jogador_id);
+    const recebido = p.tipo === "avulso"
+      ? pays.filter(paymentReceived).reduce((a, x) => a + x.valor_centavos, 0) : 0;
+    const aviso = recebido > 0
+      ? ` Ele já pagou ${fmtBRL(recebido)}: você vai precisar devolver esse valor, e a saída entra automaticamente no caixa.` : "";
+    if (!confirm(`${p.tipo === "avulso" ? "Excluir o avulso" : "Remover"} ${nome} deste jogo?${aviso}`)) return;
     await deleteRow("participacoes", p.id);
+    let movimento = null;
+    if (recebido > 0) {
+      movimento = await insertRow("movimentacoes_caixa", {
+        motivo: `Devolução ao avulso ${nome} — desistiu do jogo de ${fmtDate(jogo(p.jogo_id)?.data)}`,
+        valor_centavos: -recebido,
+      });
+    }
     await refresh();
-    toast("Participação removida.", async () => {
+    if (recebido > 0) {
+      alert(`Você precisa devolver ${fmtBRL(recebido)} para ${nome}.\nA movimentação de saída já foi registrada automaticamente no caixa.`);
+    }
+    toast(p.tipo === "avulso" ? "Avulso excluído deste jogo." : "Participação removida.", async () => {
+      if (movimento) await deleteRow("movimentacoes_caixa", movimento.id);
       await insertRow("participacoes", p);
-      if (pays.length) await insertRows("pagamentos", pays);
+      for (const pay of pays) await updateRow("pagamentos", pay.id, { participacao_id: p.id });
     });
   },
   async confirmCash(el) {

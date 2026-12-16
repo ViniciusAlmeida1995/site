@@ -38,6 +38,9 @@ create table if not exists public.jogadores (
   apelido text not null default '',
   telefone text not null default '',
   modalidade text not null default 'avulso' check (modalidade in ('mensalista','avulso')),
+  -- false = mensalista que não renovou: fora dos próximos mensais e das
+  -- confirmações de mensalista, mas pode jogar como avulso e reativar.
+  mensalista_ativo boolean not null default true,
   situacao_cadastro text not null default 'ativo'
     check (situacao_cadastro in ('ativo','suspenso','inativo')),
   observacoes text not null default '',
@@ -105,7 +108,7 @@ create table if not exists public.pagamentos (
   id uuid primary key default gen_random_uuid(),
   jogador_id uuid not null references public.jogadores(id) on delete restrict,
   mensalista_periodo_id uuid references public.mensalistas_periodos(id) on delete cascade,
-  participacao_id uuid references public.participacoes(id) on delete cascade,
+  participacao_id uuid references public.participacoes(id) on delete set null,
   valor_centavos int not null check (valor_centavos > 0),
   forma text not null check (forma in ('pix','dinheiro')),
   confirmado boolean not null default false,
@@ -113,7 +116,7 @@ create table if not exists public.pagamentos (
   observacao text not null default '',
   criado_em timestamptz not null default now(),
   atualizado_em timestamptz not null default now(),
-  check ((mensalista_periodo_id is not null) <> (participacao_id is not null))
+  check (not (mensalista_periodo_id is not null and participacao_id is not null))
 );
 
 create table if not exists public.punicoes (
@@ -347,7 +350,7 @@ create or replace view public.publico_configuracoes as
   from public.configuracoes;
 
 create or replace view public.publico_jogadores as
-  select id, nome, apelido, modalidade, situacao_cadastro, criado_em
+  select id, nome, apelido, modalidade, situacao_cadastro, criado_em, mensalista_ativo
   from public.jogadores;
 
 create or replace view public.publico_mensais as
@@ -423,3 +426,8 @@ begin
     end;
   end loop;
 end $$;
+
+-- A função gerenciar-usuarios usa a chave de serviço (service_role) no
+-- servidor para listar/criar usuários; ela precisa de permissão nas tabelas.
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;

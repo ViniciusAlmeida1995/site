@@ -324,3 +324,37 @@ pendentes no jogo), o botão abre o `wa.me` do jogador com a mensagem já
 escrita (valor restante, vencimento, dias de atraso, chave Pix e pedido
 de comprovante). Nada é enviado sozinho: o administrador confere e toca
 em enviar. Só o perfil administrador vê o botão.
+
+## Atualização: devolução do avulso + filtros + não renovar
+
+Pacote `atualizacao-filtros-renovacao.zip`, com tudo junto:
+
+- **Devolução do avulso que desiste**: ao excluir um avulso que já pagou,
+  o site avisa o valor a devolver e registra a saída no caixa
+  automaticamente ("Devolução ao avulso ..."). O pagamento fica no
+  histórico. Desfazer a exclusão desfaz a devolução também.
+- **Filtros na aba Jogadores**: busca por nome/apelido, status (ativo,
+  inativo, não renovou, punido, inadimplente) e tipo (mensalista/avulso),
+  combináveis, com contador de resultados e botão "Limpar filtros".
+- **Não renovar**: botão "Não renovar" na lista de jogadores e nas
+  cobranças do mensal. O mensalista fica inativo como mensalista
+  (`mensalista_ativo = false`): não entra nos próximos mensais nem nas
+  confirmações de mensalista dos jogos futuros, o histórico fica
+  guardado e ele **pode jogar como avulso** normalmente. "Reativar
+  mensalista" traz ele de volta (entra no próximo mensal; no período
+  atual, adicione na Gestão dos Mensais).
+- **Sem cadastro duplicado**: cadastrar/editar com nome já existente
+  (ignorando acento, caixa e espaços extras) é bloqueado com aviso para
+  reativar/editar o cadastro existente. No banco, índice único em
+  `lower(trim(nome))`; se já houver nomes duplicados, a migração avisa
+  (notice) e não cria o índice — junte os duplicados e rode de novo.
+
+Ordem de aplicação:
+
+1. No Supabase, **SQL Editor → New query**, rode
+   `supabase/migracao-filtros-renovacao.sql` inteiro (junta a devolução
+   do avulso, o `mensalista_ativo` e o índice único; pode rodar mais de
+   uma vez). Não precisa rodar a `migracao-devolucao-avulso.sql` separada.
+2. Suba os arquivos do pacote por cima no GitHub
+   (**Add file → Upload files**), **sem trocar o `js/config.js`**, e
+   aguarde o Pages republicar.

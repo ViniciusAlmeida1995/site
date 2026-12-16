@@ -257,3 +257,40 @@ export function valoresPublicos(obrigacao, punicao) {
   if (!punicao) return { devido: obrigacao.devido, pago: obrigacao.pago, restante: obrigacao.restante };
   return { devido: 0, pago: 0, restante: 0 };
 }
+
+// Jogadores: busca/filtros, duplicidade e renovação de mensalista.
+// nomeNormalizado ignora acento, caixa e espaços extras ("José  Silva"
+// casa com "jose silva"), para não criar cadastro duplicado.
+export const nomeNormalizado = (s) => norm(s).replace(/\s+/g, " ");
+export function jogadorDuplicado(jogadores, nome, idAtual = null) {
+  const alvo = nomeNormalizado(nome);
+  if (!alvo) return null;
+  return (jogadores || []).find((p) => p.id !== idAtual
+    && nomeNormalizado(p.nome) === alvo) || null;
+}
+// Mensalista ativo = modalidade mensalista, cadastro ativo e renovando.
+// Quem "não renova" fica mensalista_ativo=false: não entra nos próximos
+// mensais nem nas confirmações de mensalista, mas pode jogar como avulso.
+export const ehMensalistaAtivo = (p) => !!p && p.modalidade === "mensalista"
+  && p.situacao_cadastro === "ativo" && p.mensalista_ativo !== false;
+export const naoRenovou = (p) => !!p && p.modalidade === "mensalista"
+  && p.mensalista_ativo === false;
+// Quem entra por padrão ao criar um novo mensal: só mensalistas ativos.
+export const mensalistasParaNovoPeriodo = (jogadores) =>
+  (jogadores || []).filter(ehMensalistaAtivo);
+// Filtros combináveis da aba Jogadores. statusDe(p) devolve o status
+// exibido (punido/inadimplente/pendente/ativo/inativo...).
+export function filtrarJogadores(jogadores, { busca = "", status = "todos", tipo = "todos" } = {}, statusDe = () => "ativo") {
+  const q = nomeNormalizado(busca);
+  return (jogadores || []).filter((p) => {
+    if (q && !nomeNormalizado(`${p.nome} ${p.apelido || ""}`).includes(q)) return false;
+    if (tipo !== "todos" && p.modalidade !== tipo) return false;
+    if (status === "todos") return true;
+    if (status === "nao_renovou") return naoRenovou(p);
+    if (status === "inativo") return p.situacao_cadastro === "inativo";
+    const st = statusDe(p);
+    if (status === "ativo")
+      return p.situacao_cadastro === "ativo" && st !== "punido" && st !== "inadimplente";
+    return st === status;
+  });
+}
